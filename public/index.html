@@ -348,6 +348,7 @@ function exampleSeries(){
 function migrate(){
   if(!S.youtube) S.youtube={auto:true, privacy:"public", synthetic:true, kids:false};
   if(!S.cloud) S.cloud={on:false, lastRun:0, tz:""};
+  if(S.createOnly===undefined) S.createOnly=false; // true: the bot writes and makes, you post
   if(!S.stories) S.stories = {
     settings:{autoNew:true, rotate:["thriller","romance","fantasy","horror","mystery","scifi","folklore","drama"], rotIdx:0, ahead:1, images:"ai", exclusive:false},
     series:[exampleSeries()]
@@ -688,6 +689,7 @@ function tick(){
   let changed=false;
   if(!S.autopilot){ return; }
   if(RUNNER?!(window.__runner&&window.__runner.ready):(cloudDrives()||(cloudLinked()&&!tmp.cloud.booted))) return; // one autopilot at a time
+  if(S.createOnly){ if(tickStories()){ save(); render(); } return; } // create only: write parts ahead, never post
   // 1) publish due posts
   S.posts.forEach(p=>{
     if(p.when<=now() && (p.status==="approved" || (!S.approval && p.status==="draft"))){
@@ -825,10 +827,11 @@ async function cloudPoll(){
   try{ cloudApply(await cloudGet()); if(JSON.stringify(S)!==cloudMeta.base) cloudQueue(); }catch(e){ tmp.cloud.err=e.message; }
 }
 // Story series that still need a part written ahead (shared by the autopilot and the runner's idle check)
-function storyNeed(){ const st=S.stories;
-  return st.series.find(s=>s.status==="active"&&maxN(s)<s.total&&(maxN(s)-(s.scheduled||0))<(Number(st.ahead)||1)&&!(s.retryAt>now())&&(s.engine==="template"||aiReady())); }
+const savedCount=s=>s.chapters.filter(c=>c.savedAt).length;
+function storyNeed(){ const st=S.stories, ahead=Number(st.settings&&st.settings.ahead)||1;
+  return st.series.find(s=>s.status==="active"&&maxN(s)<s.total&&(maxN(s)-(S.createOnly?savedCount(s):(s.scheduled||0)))<ahead&&!(s.retryAt>now())&&(s.engine==="template"||aiReady())); }
 function ytPending(){
-  if(!ytLive()||!S.youtube.auto||now()<(tmp.ytPauseUntil||0)) return [];
+  if(S.createOnly||!ytLive()||!S.youtube.auto||now()<(tmp.ytPauseUntil||0)) return [];
   const horizon=now()+36*3600e3;
   return S.posts.filter(p=>p.platform==="youtube"&&p.source==="story"&&p.format==="video"&&!p.ytId&&(p.status==="approved"||(!S.approval&&p.status==="draft"))&&p.when<=horizon
     &&S.stories.series.some(s=>s.id===p.seriesId&&s.chapters.some(c=>c.n===p.chapter)));
@@ -894,7 +897,7 @@ function railFoot(){ const ds=tmp.deskState, open=ds==="installed"&&tmp.desk&&tm
   $("#railFoot").innerHTML = (dbDoc? "Saved to your account" : cloudLinked()? "Saved in this browser and your cloud copy" : "Saved in this browser")+(ds==="available"||open?`<div style="margin-top:8px"><button class="btn sm" data-act="desk-app">${open?"Open PC app":"Install as PC app"}</button></div>`:""); }
 function header(title, sub){
   return `<div class="topbar"><div class="grow"><h1>${title}</h1><p>${sub}</p></div>
-  <div class="pilot ${S.autopilot?"on":""}"><span class="state"><span class="dot"></span>${S.autopilot?"Autopilot on":"Paused"}</span>
+  <div class="pilot ${S.autopilot?"on":""}"><span class="state"><span class="dot"></span>${S.autopilot?(S.createOnly?"Create only":"Autopilot on"):"Paused"}</span>
   <button class="switch" role="switch" aria-label="Autopilot" aria-checked="${S.autopilot}" data-act="toggle-pilot"></button></div></div>`;
 }
 function render(){
@@ -936,6 +939,7 @@ function vOverview(){
   const acc=connected();
   const demo=acc.some(k=>S.accounts[k].demo);
   return header(`Good ${new Date().getHours()<12?"morning":new Date().getHours()<17?"afternoon":"evening"}`, "Here's what your bot is doing across your accounts.")+
+  (S.createOnly?`<div class="banner info">${ICON.info}<div><b>Create only mode.</b> The bot writes story parts ahead but never posts. Open a part’s <b>Video</b> in Story studio to export it and copy its caption. <button class="btn sm ghost" data-go="stories" style="padding:0 6px">Story studio</button></div></div>`:"")+
   (cloudDrives()?`<div class="banner info">${ICON.info}<div><b>Cloud autopilot is on.</b> It runs on GitHub every hour, even when this computer is off. ${S.cloud.lastRun?`Last run: ${fmtWhen(S.cloud.lastRun)}.`:"The first run starts within the hour."} <button class="btn sm ghost" data-go="accounts" style="padding:0 6px">Settings</button></div></div>`:"")+
   (demo?`<div class="banner">${ICON.info}<div><b>Demo mode.</b> Accounts marked “demo” are simulated, so posts are logged here but not sent to the real platforms. See <button class="btn sm ghost" data-go="accounts" style="padding:0 4px;color:var(--accent)">Accounts</button> for how live posting connects.</div></div>`:"")+
   `<div class="stats">
@@ -1331,7 +1335,7 @@ function hash(str){ let h=2166136261; for(const c of String(str)){ h^=c.charCode
 function rand(seed){ let x=(seed>>>0)||1; return ()=>{ x^=x<<13; x>>>=0; x^=x>>>17; x^=x<<5; x>>>=0; return (x%100000)/100000; }; }
 const maxN=s=>s.chapters.reduce((m,c)=>Math.max(m,c.n),0);
 const chPosts=(s,n)=>S.posts.filter(p=>p.seriesId===s.id&&p.chapter===n);
-function chStatus(s,ch){ const ps=chPosts(s,ch.n); if(ps.some(p=>p.status==="posted")) return "posted"; if(ps.length) return "scheduled"; return "written"; }
+function chStatus(s,ch){ const ps=chPosts(s,ch.n); if(ps.some(p=>p.status==="posted")) return "posted"; if(ps.length) return "scheduled"; if(ch.savedAt) return "saved"; return "written"; }
 const postedCount=s=>s.chapters.filter(c=>chStatus(s,c)==="posted").length;
 function sentences(t){ return (String(t||"").replace(/\s+/g," ").match(/[^.!?…]+[.!?…]+["”’)]*\s*|[^.!?…]+$/g)||[]).map(x=>x.trim()).filter(Boolean); }
 // Pack paragraphs into chunks no longer than lim, splitting long paragraphs at sentence ends
@@ -1586,7 +1590,7 @@ function chapterPost(s,ch,k){
   return {text:marked[0],thread:marked,format:"long",tags,note:`Long part: posts 2–${chunks.length} go out as follow-up comments or replies.`};
 }
 function scheduleSeries(s){
-  if(s.status!=="active") return false;
+  if(s.status!=="active"||S.createOnly) return false; // create only: you post parts yourself
   const plats=s.platforms.filter(k=>S.accounts[k]&&S.accounts[k].connected); if(!plats.length) return false;
   const used=new Set(S.posts.filter(p=>p.seriesId===s.id).map(p=>p.when));
   const days=Math.max(3,Number(S.brief.days)||3); let changed=false;
@@ -1612,13 +1616,13 @@ function tickStories(){
   const st=S.stories; let changed=false;
   st.series.forEach(s=>{ if(scheduleSeries(s)) changed=true; });
   // finished series → mark done, maybe start the next genre
-  st.series.filter(s=>s.status==="active"&&s.scheduled>=s.total&&maxN(s)>=s.total).forEach(s=>{
+  if(!S.createOnly) st.series.filter(s=>s.status==="active"&&s.scheduled>=s.total&&maxN(s)>=s.total).forEach(s=>{
     if(S.posts.some(p=>p.seriesId===s.id&&p.status!=="posted")) return;
     s.status="done"; changed=true; log(`Finished “${s.title}”: all ${s.total} parts posted.`,"ok");
     if(st.autoNew && !st.series.some(x=>x.status==="active"&&x.id!==s.id&&x.platforms.some(k=>s.platforms.includes(k)))) tmp.pendingNew=s;
   });
   if(tmp.storyWriting||tmp.busy.ns) return changed;
-  if(tmp.pendingNew && aiReady()){
+  if(tmp.pendingNew && aiReady() && !S.createOnly){
     const old=tmp.pendingNew; tmp.pendingNew=null; tmp.storyWriting=true;
     createSeries({genre:"rotate",setting:old.setting,total:old.total,length:old.length,rating:old.rating,language:old.language,platforms:old.platforms,times:old.times,perDay:old.perDay},true)
       .finally(()=>{ tmp.storyWriting=false; });
@@ -1981,7 +1985,7 @@ async function playChapter(s,ch,record,opts={}){
     const type=(mime.split(";")[0])||"video/webm"; const blob=new Blob(chunks,{type});
     const name=`${slug(s.title)}-part-${ch.n}.${type.includes("mp4")?"mp4":"webm"}`;
     if(opts.keep){ out=blob; setPlayMsg(`Video ready (${(blob.size/1048576).toFixed(1)} MB).`); }
-    else try{ await saveBlob(blob,name); log(`Exported the video for ${s.title} Part ${ch.n} (${(blob.size/1048576).toFixed(1)} MB).`); setPlayMsg(`Saved ${name}`); toast("Video saved."); }
+    else try{ await saveBlob(blob,name); if(!ch.savedAt) ch.savedAt=now(); save(); log(`Exported the video for ${s.title} Part ${ch.n} (${(blob.size/1048576).toFixed(1)} MB).`); setPlayMsg(`Saved ${name}`); toast("Video saved."); }
     catch(e){ setPlayMsg("Export cancelled."); }
   } else setPlayMsg(hidden?"Recording stopped because the tab was hidden. Keep the tab visible and try again.":finished?"Preview finished.":"Stopped.");
   save(); render(); return out;
@@ -2019,6 +2023,9 @@ function vStories(){
     <button class="btn primary" data-act="ns-create" ${tmp.busy.ns?"disabled":""}>${tmp.busy.ns?'<span class="spin"></span> Planning the story…':ICON.spark+" Plan series and write Part 1"}</button>
   </section>
   <section class="panel"><h2>Story autopilot</h2>
+    <label class="f">What the bot does<select id="ss_mode" data-mode>
+      <option value="create" ${S.createOnly?"selected":""}>Create only: writes parts and makes videos, I post them myself</option>
+      <option value="post" ${S.createOnly?"":"selected"}>Create and post on schedule</option></select></label>
     <label class="check"><input type="checkbox" data-sset="autoNew" ${set.autoNew?"checked":""}> When a series ends, start a new one in the next genre</label>
     <div><div class="sub" style="font-weight:600;font-size:12.5px;margin-bottom:6px">Genre rotation</div><div class="chips">${Object.keys(GENRES).map(k=>`<label class="chip" style="cursor:pointer"><input type="checkbox" data-rot="${k}" ${set.rotate.includes(k)?"checked":""}> ${esc(G(k).name)}</label>`).join("")}</div></div>
     <div class="row"><label class="f">Keep written ahead<select data-sset="ahead" id="ss_ahead">${[1,2,3,5].map(n=>`<option value="${n}" ${n==set.ahead?"selected":""}>${n} part${n>1?"s":""}</option>`).join("")}</select></label>
@@ -2027,7 +2034,7 @@ function vStories(){
       <label class="f">Narrator<select data-sset="voice" id="ss_voice" ${tmp.voice&&tmp.voice.available&&set.style==="cinematic"?"":"disabled"}>${tmp.voice&&tmp.voice.available?`<option value="off" ${set.voice==="off"?"selected":""}>No narration</option>${tmp.voice.voices.map(v=>`<option value="${esc(v.id)}" ${voiceId()===v.id?"selected":""}>${esc(v.name)}</option>`).join("")}`:`<option>${set.style==="cinematic"?"Needs a voice service":"Cinematic style only"}</option>`}</select></label></div>
     <p class="sub">${set.style!=="cinematic"?"Classic videos show each scene's line typed on screen.":tmp.voice&&tmp.voice.available?`Cinematic videos open on a 3-second hook, then build up to a twist and end on the cliffhanger. ${set.voice==="off"?"Narration is off.":`A ${esc(tmp.voice.provider)} voice narrates each part, with captions that light up word by word. Each narrated part uses a little of your voice service's credit.`}`:"Cinematic videos open on a 3-second hook, then build up to a twist and end on the cliffhanger. For a narrator with word-by-word captions, run the app's server with a voice service key (ElevenLabs, OpenAI or Google, see README)."}</p>
     <label class="check"><input type="checkbox" data-sset="exclusive" ${set.exclusive?"checked":""}> Accounts running a story post only the story (no regular posts)</label>
-    <p class="sub">Parts follow your review setting: while review is on, each part waits in the Post queue for your approval. Parts are written with the same AI as your posts; pictures come from a free AI image service, and when a picture can't load the video uses mood art.</p>
+    <p class="sub">${S.createOnly?"Create only: parts are never queued or posted. Export each video and copy its caption from the part's Video panel. Exporting marks a part as saved, and the bot keeps the chosen number of parts written ahead of your saved ones.":"Parts follow your review setting: while review is on, each part waits in the Post queue for your approval. Parts are written with the same AI as your posts; pictures come from a free AI image service, and when a picture can't load the video uses mood art."}</p>
   </section></div>
   <section class="panel"><div class="panel-head"><h2>Your series</h2></div>
     ${st.series.length?st.series.map(seriesCard).join(""):`<div class="empty">No series yet. Plan one above.</div>`}
@@ -2041,7 +2048,7 @@ function seriesCard(s){
       <button class="btn sm primary" data-act="story-open" data-id="${s.id}">Open</button></div>
     <p class="sub">${esc(s.logline)}</p>
     <div class="meter"><i style="width:${posted/s.total*100}%"></i></div>
-    <div class="meta" style="display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)"><span class="mono">${posted}/${s.total} posted</span><span class="mono">${s.chapters.length} written</span>
+    <div class="meta" style="display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)"><span class="mono">${S.createOnly?`${savedCount(s)}/${s.total} saved`:`${posted}/${s.total} posted`}</span><span class="mono">${s.chapters.length} written</span>
       <span>${s.platforms.map(badge).join(" ")}</span>${next?`<span>Next: Part ${next.chapter}, ${fmtWhen(next.when)}</span>`:""}${busy?`<span><span class="spin"></span> Writing Part ${busy}…</span>`:""}</div>
   </div>`;
 }
@@ -2059,7 +2066,7 @@ function vSeries(s){
   `<section class="panel">
     <div class="panel-head">${gPill(s.genre)}${statusPill(s)}<span class="sub">${esc((LENGTHS[s.length]||LENGTHS.long).label)} · ${esc(s.setting||"")} · ${s.platforms.map(k=>P(k).name).join(", ")} at ${s.times.slice(0,s.perDay).join(", ")}</span></div>
     <div class="meter"><i style="width:${posted/s.total*100}%"></i></div>
-    <p class="sub"><span class="mono">${posted}/${s.total}</span> posted · <span class="mono">${written}</span> written${next?` · next post <b>${fmtWhen(next.when)}</b> (Part ${next.chapter})`:""}</p>
+    <p class="sub"><span class="mono">${S.createOnly?savedCount(s):posted}/${s.total}</span> ${S.createOnly?"saved":"posted"} · <span class="mono">${written}</span> written${next?` · next post <b>${fmtWhen(next.when)}</b> (Part ${next.chapter})`:""}</p>
     <div class="toolbar">
       <button class="btn primary" data-act="story-write" data-id="${s.id}" ${busy||written>=s.total?"disabled":""}>${busy?`<span class="spin"></span> Writing Part ${busy}…`:written>=s.total?"All parts written":ICON.spark+` Write Part ${maxN(s)+1} now`}</button>
       ${s.status!=="done"?`<button class="btn" data-act="story-pause" data-id="${s.id}">${s.status==="active"?"Pause":"Resume"}</button>`:""}
@@ -2077,15 +2084,16 @@ function vSeries(s){
   </div>`;
 }
 function chapterItem(s,c){
-  const st=chStatus(s,c); const label={posted:"Posted",scheduled:"Scheduled",written:"Written"}[st];
+  const st=chStatus(s,c); const label={posted:"Posted",scheduled:"Scheduled",saved:"Saved",written:"Written"}[st];
   const last=c.n===maxN(s);
   return `<div class="item"><span class="score" title="Part">${c.n}</span><div class="body">
-    <div class="meta"><b style="color:var(--ink)">${esc(c.title)}</b><span class="pill ${st==="posted"?"posted":st==="scheduled"?"approved":"draft"}">${label}</span><span class="mono">${wordCount(c.text).toLocaleString()} words</span><span>${c.scenes.length} scenes</span><span>${c.thread.length}-post thread</span>${c.engine==="template"?'<span class="pill ex">Template</span>':""}</div>
+    <div class="meta"><b style="color:var(--ink)">${esc(c.title)}</b><span class="pill ${st==="posted"||st==="saved"?"posted":st==="scheduled"?"approved":"draft"}">${label}</span><span class="mono">${wordCount(c.text).toLocaleString()} words</span><span>${c.scenes.length} scenes</span><span>${c.thread.length}-post thread</span>${c.engine==="template"?'<span class="pill ex">Template</span>':""}</div>
     ${c.epicLine?`<blockquote class="epic" style="margin-top:6px">${esc(c.epicLine)}</blockquote>`:""}
     ${c.cliffhanger?`<p class="sub" style="margin-top:6px">Cliffhanger: ${esc(c.cliffhanger)}</p>`:""}</div>
     <div class="acts"><button class="btn sm" data-act="ch-read" data-id="${s.id}" data-n="${c.n}">Read</button>
       <button class="btn sm ${tmp.storyCh===c.n?"primary":""}" data-act="ch-video" data-id="${s.id}" data-n="${c.n}">Video</button>
       ${st!=="posted"?`<button class="btn sm" data-act="ch-edit" data-id="${s.id}" data-n="${c.n}">Edit</button>`:""}
+      ${S.createOnly&&st!=="posted"&&st!=="scheduled"?`<button class="btn sm" data-act="ch-saved" data-id="${s.id}" data-n="${c.n}" title="Marks the part as handled, so the bot writes the next one">${c.savedAt?"Undo saved":"Mark saved"}</button>`:""}
       ${st!=="posted"&&last?`<button class="btn sm" data-act="ch-rewrite" data-id="${s.id}" data-n="${c.n}" ${tmp.busy["sw_"+s.id]?"disabled":""}>Rewrite</button>`:""}</div></div>`;
 }
 function videoPanel(s,ch){
@@ -2096,7 +2104,8 @@ function videoPanel(s,ch){
     <div style="display:flex;flex-direction:column;gap:10px;min-width:0"><div class="stage" id="storyStage"></div>
       <div class="mono sub" id="playMsg" aria-live="polite" style="min-height:1.5em;text-align:center">${esc(tmp.playMsg||"")}</div>
       <div class="toolbar" style="justify-content:center">${tmp.play?`<button class="btn" data-act="vid-stop">Stop</button>`:`<button class="btn primary" data-act="vid-play">▶ Preview with sound</button><button class="btn" data-act="vid-export">Export video</button>${ytButton(s,ch)}`}</div>
-      <p class="sub" style="text-align:center">Export records in real time (about ${Math.round(videoPlan(s,ch).total)} seconds). Chrome or Edge on a computer works best.</p></div>
+      <p class="sub" style="text-align:center">Export records in real time (about ${Math.round(videoPlan(s,ch).total)} seconds). Chrome or Edge on a computer works best.</p>
+      ${captionBox(s,ch)}</div>
     <div style="min-width:0;display:flex;flex-direction:column;gap:12px">${set.style==="cinematic"?`<label class="f">Opening hook (the first 3 seconds)<input type="text" id="ch_hook" data-hook value="${esc(cineHook(s,ch))}"></label>
       ${ch.n>1?`<label class="f">Previously (recap line)<input type="text" id="ch_recap" data-recap value="${esc(cineRecap(s,ch))}"></label>`:""}`:""}
       <div class="scenes">${ch.scenes.map((sc,i)=>{ const x=tmp.imgCache[imgKey(s,ch,i)]; const src=x&&x.img?x.img.src:"";
@@ -2201,6 +2210,8 @@ document.addEventListener("change",e=>{ const t=e.target;
   if(t.dataset.nsplat){ const a=nsDraft().platforms, k=t.dataset.nsplat; if(t.checked){ if(!a.includes(k)) a.push(k); } else a.splice(a.indexOf(k),1); return; }
   if(t.dataset.sset){ const k=t.dataset.sset, set=S.stories.settings; set[k]=t.type==="checkbox"?t.checked:(k==="ahead"?Number(t.value):t.value);
     if(k==="exclusive") log(t.checked?"Story accounts now post only their story.":"Story accounts post regular posts too."); save(); render(); return; }
+  if(t.dataset.capplat!=null){ tmp.capPlat=t.value; render(); return; }
+  if(t.dataset.mode!=null){ S.createOnly=t.value==="create"; log(S.createOnly?"Create only mode: the bot writes and makes, you post.":"Create-and-post mode: the bot posts on schedule.","ok"); save(); render(); toast(S.createOnly?"Create only: nothing will be posted for you.":"The bot will post on schedule."); return; }
   if(t.dataset.cloud){ S.cloud.on=t.checked; if(t.checked) S.cloud.tz=userTz(); save(); toast(t.checked?"Cloud autopilot is on. This browser stops posting by itself.":"Cloud autopilot is off. This browser runs the autopilot while it's open."); render(); return; }
   if(t.dataset.yt){ const k=t.dataset.yt; S.youtube[k]=t.type==="checkbox"?t.checked:t.value; save(); render(); return; }
   if(t.dataset.rot){ const r=S.stories.settings.rotate, k=t.dataset.rot; if(t.checked){ if(!r.includes(k)) r.push(k); } else r.splice(r.indexOf(k),1); save(); return; }
@@ -2271,6 +2282,24 @@ handlers["cloud-replace"]=async()=>{ if(!confirm("Replace the cloud copy with th
   try{ const d=await cloudGet(true); cloudMeta={linked:true,sha:d.exists?d.sha:"",base:""}; cloudMetaSave(); S.cloud.on=true; S.cloud.tz=userTz(); await cloudFlush(); toast(tmp.cloud.err||"Cloud copy replaced."); }
   catch(e){ toast(e.message||"Couldn't replace the cloud copy."); } render(); };
 handlers["cloud-key"]=async()=>{ const v=(($("#cloudKeyIn")||{}).value||"").trim(); try{ localStorage.setItem(YT_KEY,v); }catch(e){} await cloudBoot(); ytRefresh(); voiceRefresh(); };
+// Ready-to-paste caption for posting a part yourself (create-only mode, or any time)
+function captionText(s,ch,k){
+  if(k==="youtube"){ const m=ytMeta(s,ch,null); return `${m.title}\n\n${m.description}`; }
+  const a=chapterPost(s,ch,k), tags=(a.tags||[]).join(" ");
+  const body=a.thread&&a.thread.length>1?a.thread.map((x,i)=>`${i+1}/ ${x}`).join("\n\n"):a.text;
+  return tags?`${body}\n\n${tags}`:body;
+}
+function captionBox(s,ch){
+  const k=PLATFORMS[tmp.capPlat]?tmp.capPlat:"tiktok", txt=captionText(s,ch,k), thread=k!=="youtube"&&(chapterPost(s,ch,k).thread||[]).length>1;
+  return `<div class="capbox" style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:12px">
+    <div class="row"><label class="f">Caption for<select id="cap_plat" data-capplat>${Object.keys(PLATFORMS).map(x=>`<option value="${x}" ${x===k?"selected":""}>${esc(P(x).name)}</option>`).join("")}</select></label></div>
+    <textarea id="cap_text" readonly rows="6" aria-label="Caption for ${esc(P(k).name)}">${esc(txt)}</textarea>
+    <div class="toolbar"><button class="btn primary" data-act="cap-copy">Copy caption</button><span class="sub">${k==="youtube"?"First line is the title; the rest is the description.":thread?"A numbered thread: post each part as a reply.":`${txt.length.toLocaleString()} / ${P(k).limit.toLocaleString()} characters`}</span></div></div>`;
+}
+handlers["cap-copy"]=async()=>{ const el=$("#cap_text"); if(!el) return "noop"; let ok=false;
+  try{ await navigator.clipboard.writeText(el.value); ok=true; }catch(e){ try{ el.focus(); el.select(); ok=document.execCommand("copy"); }catch(_){} }
+  toast(ok?"Caption copied.":"Select the caption and press Ctrl+C to copy it."); return "noop"; };
+handlers["ch-saved"]=(el)=>{ const {s,ch}=findCh(el); if(!ch) return; ch.savedAt=ch.savedAt?null:now(); toast(ch.savedAt?`Part ${ch.n} marked as saved.`:`Part ${ch.n} is no longer marked as saved.`); };
 render(); railFoot(); ytRefresh(); voiceRefresh(); cloudBoot();
 setInterval(tick, 15000);
 setInterval(cloudPoll, 60000);
