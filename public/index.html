@@ -715,7 +715,8 @@ function renderNav(){
   const c=navCounts();
   $("#nav").innerHTML=VIEWS.map(([k,l,ic])=>`<button data-go="${k}" ${view===k?'aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ic}</svg>${l}${c[k]?`<span class="count">${c[k]}</span>`:""}</button>`).join("");
 }
-function railFoot(){ $("#railFoot").innerHTML = dbDoc? "Saved to your account" : "Saved in this browser"; }
+function railFoot(){ const ds=tmp.deskState, open=ds==="installed"&&tmp.desk&&tmp.desk.install.open;
+  $("#railFoot").innerHTML = (dbDoc? "Saved to your account" : "Saved in this browser")+(ds==="available"||open?`<div style="margin-top:8px"><button class="btn sm" data-act="desk-app">${open?"Open PC app":"Install as PC app"}</button></div>`:""); }
 function header(title, sub){
   return `<div class="topbar"><div class="grow"><h1>${title}</h1><p>${sub}</p></div>
   <div class="pilot ${S.autopilot?"on":""}"><span class="state"><span class="dot"></span>${S.autopilot?"Autopilot on":"Paused"}</span>
@@ -1941,6 +1942,25 @@ document.addEventListener("input",e=>{
   if(t.dataset.insp){ tmp.inspireDraft[t.dataset.insp]=t.value; }
 });
 document.addEventListener("focusout",e=>{ if(e.target.dataset.crit && view==="growth") render(); });
+
+/* ---------------- PC app (installed from the Claude desktop app) ---------------- */
+function appIcon(){ const c=document.createElement("canvas"); c.width=c.height=256; const x=c.getContext("2d");
+  x.fillStyle="#0B7A63"; x.beginPath(); x.roundRect(8,8,240,240,56); x.fill();
+  x.strokeStyle="#fff"; x.lineWidth=24; x.lineCap="round"; x.lineJoin="round";
+  x.beginPath(); x.moveTo(64,192); x.lineTo(128,64); x.lineTo(192,192); x.stroke();
+  x.beginPath(); x.moveTo(96,148); x.lineTo(160,148); x.stroke();
+  return c.toDataURL("image/png"); }
+(async function desktopSetup(){ if(!window.claude) return;
+  const d=await claude.use("desktop").catch(()=>null); if(!d) return; tmp.desk=d;
+  if(d.app&&d.app.dock){ d.app.dock.setIcon(appIcon()).catch(()=>{}); return; } // running as the installed app
+  try{ tmp.deskState=await d.install.state(); }catch(e){} railFoot(); })();
+handlers["desk-app"]=async()=>{ const i=tmp.desk&&tmp.desk.install; if(!i) return;
+  const fail=()=>toast("Install it from the Claude desktop app: open this page there and click Install as PC app.");
+  try{ const r=tmp.deskState==="installed"?await i.open():await i.request();
+    if(r==="installed"){ tmp.deskState="installed"; toast("Installed. Find Autopilot Social in your Start menu."); }
+    else if(r==="failed"||r==="unavailable") fail(); }
+  catch(e){ fail(); }
+  railFoot(); };
 
 render(); railFoot(); ytRefresh();
 setInterval(tick, 15000);
