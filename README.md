@@ -58,6 +58,17 @@ Story writing needs the server with your API key (Option B). Without it, the stu
 
 **Pictures:** the server fetches them from the free Pollinations image service (`/api/image`). To use a different image API, set `IMAGE_API_URL` in `.env`, using `{prompt}` and `{seed}` as placeholders, plus `IMAGE_API_TOKEN` if it needs a key. If a picture can't load, that scene uses animated mood art instead, and the video still exports.
 
+## Create only mode (you post yourself)
+
+In **Story studio → Story autopilot**, set **What the bot does** to **Create only**. The bot then writes story parts and makes the videos, but never queues or posts anything, YouTube included. The switch at the top right says **Create only**.
+
+1. Plan a series. With the autopilot switched on, the bot keeps the **Keep written ahead** number of parts ready. You can also click **Write Part N now** at any time.
+2. Open a part's **Video**, then **Export video**. The MP4 is named after the series and part, such as `danfo-13-part-2.mp4`.
+3. Under the video, pick a platform in **Caption for** and click **Copy caption**. TikTok, Instagram and Shorts get a caption with hashtags. YouTube gets a title and description. X and Threads get a numbered thread.
+4. Post it yourself, and use the platform's own scheduler if you like.
+
+Exporting a part marks it **Saved**. You can also click **Mark saved** on a part you posted as text. The bot writes new parts ahead of your saved ones. Posts already in the queue stay there but don't go out while Create only is on. Switch back to **Create and post on schedule** whenever you want the bot to post for you.
+
 ## Cinematic narrated videos
 
 Under **Story autopilot**, **Video style** picks how story videos are built:
