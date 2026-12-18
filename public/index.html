@@ -265,8 +265,18 @@ const GENRES = {
 const SFX = ["none","impact","whoosh","heartbeat","thunder","riser","stinger","rain","bell","glitch","drums"];
 const MOODS = ["eerie","tense","dark","romantic","epic","mysterious","sad","hopeful","action","calm","funny"];
 // How long each part's video runs: sets how many scenes the AI writes for it
-const VLENS = {short:{label:"Short: about 1 minute",scenes:"6 to 8",secs:"45 to 70"},long:{label:"Long: about 2 minutes",scenes:"10 to 12",secs:"100 to 130"},epic:{label:"Extra long: about 3 minutes",scenes:"14 to 16",secs:"160 to 190"}};
+const VLENS = {short:{label:"Standard: 1 to 1½ minutes",scenes:"7 to 9",secs:"65 to 85"},long:{label:"Long: about 2 minutes",scenes:"10 to 12",secs:"100 to 130"},epic:{label:"Extra long: about 3 minutes",scenes:"14 to 16",secs:"160 to 190"}};
 const vlen=()=>VLENS[S.stories.settings.vlen]||VLENS.long;
+const MIN_VIDEO=60; // every narrated part runs at least this many seconds
+// Who the characters are: picked when starting a series, used for the story and the pictures
+const CAST_BG = {setting:"Matches the setting",mixed:"A diverse mix of backgrounds",westafrican:"West African (Nigerian, Ghanaian and more)",african:"African, from across the continent",diaspora:"Black diaspora (Caribbean, African American, Black British)",southasian:"South Asian",eastasian:"East and Southeast Asian",latino:"Latino and Hispanic",mideast:"Middle Eastern and North African",european:"European"};
+const CAST_LEAD = {any:"Any",female:"A woman or girl",male:"A man or boy",duo:"Two leads: one female, one male"};
+const CAST_AGES = {any:"Any ages",teens:"Teenagers",young:"Young adults (20s)",adults:"Adults (30s to 50s)",mixed:"Mixed ages, including elders"};
+function castText(s){ const c=s.cast||{}; const out=[];
+  if(c.bg&&c.bg!=="setting") out.push(c.bg==="mixed"?"Give the cast a natural, diverse mix of ethnic and cultural backgrounds, each written with respect and specific detail, never as stereotypes.":`The characters are mostly ${CAST_BG[c.bg]}, written with authentic names, cultural detail and respect, never as stereotypes.`);
+  if(c.lead&&c.lead!=="any") out.push(c.lead==="duo"?"There are two main characters: one female and one male, equally important.":`The main character is ${CAST_LEAD[c.lead].toLowerCase()}.`);
+  if(c.ages&&c.ages!=="any") out.push(c.ages==="mixed"?"Include characters of different ages, from young people to elders.":`The main characters are mostly ${CAST_AGES[c.ages].toLowerCase()}.`);
+  return out.join(" "); }
 const LENGTHS = {short:{label:"Short (~600 words)",words:600},long:{label:"Long (~1,500 words)",words:1500},epic:{label:"Epic (~2,500 words)",words:2500}};
 const RATINGS = {general:"General: fine for everyone",teen:"Teen: scary and intense, no gore",mature:"Mature: dark themes and violence, nothing sexually explicit"};
 const LANGS = ["English","English with light Nigerian slang","Nigerian Pidgin","Yoruba and English","Igbo and English","Hausa and English","French"];
@@ -1366,12 +1376,13 @@ ${s.premise?`Owner's idea to build on: ${s.premise}`:"Invent a fresh, high-conce
 Number of parts: ${s.total}
 Audience rating: ${RATINGS[s.rating]}
 Language: ${s.language}
-${(S.stories.series||[]).filter(x=>x.id!==s.id).length?`Do not repeat these existing series: ${S.stories.series.filter(x=>x.id!==s.id).slice(0,8).map(x=>x.title+" ("+x.logline+")").join("; ")}`:""}
+${castText(s)?`Cast: ${castText(s)}
+`:""}${(S.stories.series||[]).filter(x=>x.id!==s.id).length?`Do not repeat these existing series: ${S.stories.series.filter(x=>x.id!==s.id).slice(0,8).map(x=>x.title+" ("+x.logline+")").join("; ")}`:""}
 
 Requirements: a burning central question; a likable but flawed protagonist with a clear want and a hidden wound; a formidable antagonist with understandable motives; a ticking clock; major twists at about 25%, 50% and 75% of the run; an emotional, satisfying finale. Every beat ends on a cliffhanger or a reversal.
 
 Reply with only JSON:
-{"title":"2-4 word title","logline":"one gripping sentence","hook":"tagline under 90 characters","world":"2-3 sentences on the setting and its rules","characters":[{"name":"","role":"protagonist|antagonist|ally|wildcard","look":"concise visual description for illustrations: age, build, skin tone, hair, clothing","want":"","secret":""}],"arc":[{"n":1,"title":"","beat":"2 sentences: what happens, then the cliffhanger"}],"hashtags":["#..."]}
+{"title":"2-4 word title","logline":"one gripping sentence","hook":"tagline under 90 characters","world":"2-3 sentences on the setting and its rules","characters":[{"name":"","role":"protagonist|antagonist|ally|wildcard","look":"concise visual description for illustrations: age, gender, ethnicity, skin tone, build, hair, clothing","want":"","secret":""}],"arc":[{"n":1,"title":"","beat":"2 sentences: what happens, then the cliffhanger"}],"hashtags":["#..."]}
 Give 3 to 6 characters, exactly ${s.total} arc entries, and 5 hashtags.`;
 }
 function chapterPrompt(s,n){
@@ -1478,6 +1489,9 @@ const TPL_SEED={
   historical:["a coded map from the old kingdom","Captain Harrow","carry the message to the king in time"]
 };
 const TPL_NAMES=["Kemi","Tobi","Ada","Chidi","Zara","Emeka","Bisi","Musa","Nneka","Femi","Amara","Dayo","Ife","Kunle","Halima","Obi"];
+// [female names, male names] for each cast background (TPL_NAMES above covers West African)
+const TPL_CAST={african:[["Amani","Wanjiru","Thandi","Nia","Zawadi","Ayana"],["Jabari","Kofi","Sipho","Tendai","Baraka","Themba"]],diaspora:[["Keisha","Imani","Shanice","Jada","Simone","Aaliyah"],["Marcus","Andre","Jerome","Tyrell","Darnell","Malik"]],southasian:[["Priya","Ananya","Meera","Aisha","Kavya","Noor"],["Arjun","Rohan","Imran","Dev","Kabir","Samir"]],eastasian:[["Mei","Hana","Linh","Yuna","Mai","Jia"],["Kenji","Minh","Jun","Haruto","Wei","Tae"]],latino:[["Sofia","Valentina","Camila","Lucia","Isabela","Ximena"],["Mateo","Diego","Santiago","Javier","Luis","Andres"]],mideast:[["Layla","Yasmin","Nour","Salma","Rania","Zeina"],["Omar","Karim","Youssef","Tariq","Amir","Rami"]],european:[["Elena","Clara","Freya","Sofie","Anna","Maeve"],["Lukas","Tomas","Finn","Marco","Erik","Liam"]]};
+TPL_CAST.westafrican=[["Kemi","Ada","Zara","Bisi","Nneka","Amara","Ife","Halima"],["Tobi","Chidi","Emeka","Musa","Femi","Dayo","Kunle","Obi"]];
 const TPL_STAGES=[
   ["The Find",["Nobody in {P} looked twice at {A}. That was the point. Keep your head down, pay your bills, go home. Then, on an ordinary night that would never be ordinary again, {A} found {T}.","At first it seemed like nothing: a strange detail, a coincidence. But coincidences don't follow you home. By midnight {A} understood one thing clearly. Someone else knew about {T}, and they were already looking."]],
   ["The Rules",["{A} spent the morning testing it, like a child poking a sleeping dog. Every answer raised two more questions, and every question pointed the same way: towards {F}.","“You don't understand what you're holding,” {B} whispered when {A} finally told them. “People have disappeared for less.”"]],
@@ -1496,14 +1510,19 @@ const stageFor=(n,total)=>total<=1?8:Math.min(8,Math.round((n-1)/(total-1)*8));
 function templateBible(s){
   const r=rand(hash(s.id)); const pick=a=>a[Math.floor(r()*a.length)];
   const [T,F,goal]=TPL_SEED[s.genre]||TPL_SEED.thriller;
-  const A=pick(TPL_NAMES); let B=pick(TPL_NAMES); if(B===A) B=TPL_NAMES[(TPL_NAMES.indexOf(A)+5)%TPL_NAMES.length];
+  const c=s.cast||{}, bgs=Object.keys(TPL_CAST), bg=c.bg==="mixed"?null:TPL_CAST[c.bg]||null;
+  const set=k=>bg?bg[k]:TPL_CAST[pick(bgs)][k];
+  const female=c.lead==="female"||c.lead==="duo"?true:c.lead==="male"?false:r()<.5;
+  const A=pick(set(female?0:1)); let B=pick(set(c.lead==="duo"?1:female?1:0)); if(B===A) B=pick(set(female?1:0));
   const P_=(s.setting||"the city").split(",")[0];
+  const BG_LOOK={westafrican:"West African, dark brown skin",african:"African, deep brown skin",diaspora:"Black, brown skin",southasian:"South Asian, warm brown skin",eastasian:"East Asian, light tan skin",latino:"Latino, olive-tan skin",mideast:"Middle Eastern, olive skin",european:"European, fair skin"};
+  const AGE_LOOK={teens:"teenage",young:"young adult",adults:"adult in their 40s",mixed:"young adult"}, who=g=>`${AGE_LOOK[c.ages]||"young adult"} ${c.ages==="teens"?(g?"girl":"boy"):g?"woman":"man"}${BG_LOOK[c.bg]?", "+BG_LOOK[c.bg]:""}`;
   s.tpl={A,B,F,T,goal,P:P_};
   return {title:pick(["The Last ","Night of the ","Beneath the ","The Hollow ","Thirteen ","The Silent "])+pick(["Signal","Crown","Promise","Bridge","Ledger","Door","Bell","Tide"]),
     logline:`When ${A} finds ${T} in ${P_}, ${F} will do anything to stop them, and ${A} has ${s.total} days to ${goal}.`,
     hook:`${s.total} parts. One secret. No way back.`, world:`${P_}, where everyone has a secret, and ${T} has just changed the rules.`,
-    characters:[{name:A,role:"protagonist",look:"young adult, determined eyes, everyday clothes",want:goal,secret:"once ran from a fight that cost someone everything"},
-      {name:B,role:"ally",look:"sharp-dressed friend with a nervous smile",want:`protect ${A}`,secret:`knows more about ${T} than they admit`},
+    characters:[{name:A,role:"protagonist",look:`${who(female)}, determined eyes, everyday clothes`,want:goal,secret:"once ran from a fight that cost someone everything"},
+      {name:B,role:"ally",look:`${who(c.lead==="duo"?!female:female)}, sharp-dressed friend with a nervous smile`,want:`protect ${A}`,secret:`knows more about ${T} than they admit`},
       {name:F,role:"antagonist",look:"tall figure, face hidden in shadow",want:"take it back",secret:"was once just like the hero"}],
     arc:Array.from({length:s.total},(_,i)=>({n:i+1,title:TPL_STAGES[stageFor(i+1,s.total)][0],beat:"The stakes rise and the danger gets closer."})),
     hashtags:["#StoryTime","#"+G(s.genre).name.replace(/\W/g,""),"#Fiction","#Series","#ReadMore"]};
@@ -1558,7 +1577,7 @@ async function createSeries(d, auto){
   const st=S.stories.settings;
   let genre=d.genre;
   if(genre==="rotate"){ const list=st.rotate.length?st.rotate:Object.keys(GENRES); genre=list[(st.rotIdx||0)%list.length]; st.rotIdx=((st.rotIdx||0)+1)%list.length; }
-  const s={id:"ser_"+uid(),genre,setting:d.setting||"",premise:d.idea||"",total:Number(d.total)||20,length:d.length||"long",rating:d.rating||"teen",language:d.language||"English",
+  const s={id:"ser_"+uid(),genre,setting:d.setting||"",premise:d.idea||"",cast:{bg:d.castBg||"setting",lead:d.castLead||"any",ages:d.castAges||"any"},total:Number(d.total)||20,length:d.length||"long",rating:d.rating||"teen",language:d.language||"English",
     platforms:d.platforms.slice(),times:d.times.slice(),perDay:Number(d.perDay)||1,status:"active",chapters:[],scheduled:0,storySoFar:"",createdAt:now(),engine:"ai"};
   let b=null;
   if(!auto||aiReady()){
@@ -1631,7 +1650,7 @@ function tickStories(){
   if(tmp.storyWriting||tmp.busy.ns) return changed;
   if(tmp.pendingNew && aiReady() && !S.createOnly){
     const old=tmp.pendingNew; tmp.pendingNew=null; tmp.storyWriting=true;
-    createSeries({genre:"rotate",setting:old.setting,total:old.total,length:old.length,rating:old.rating,language:old.language,platforms:old.platforms,times:old.times,perDay:old.perDay},true)
+    createSeries({genre:"rotate",setting:old.setting,total:old.total,length:old.length,rating:old.rating,language:old.language,platforms:old.platforms,times:old.times,perDay:old.perDay,castBg:(old.cast||{}).bg,castLead:(old.cast||{}).lead,castAges:(old.cast||{}).ages},true)
       .finally(()=>{ tmp.storyWriting=false; });
     return changed;
   }
@@ -1749,6 +1768,9 @@ function videoPlan(s,ch,nar){
     ch.scenes.forEach((sc,i)=>segs.push({kind:"scene",i,sc,dur:Math.max(3.6,Math.min(8.5,2.4+sc.onScreen.length/12))}));
     segs.push({kind:"end",dur:4});
   }
+  // Every part runs at least a minute: short parts hold each scene a little longer
+  const sum=segs.reduce((a,g)=>a+g.dur,0), sc=segs.filter(g=>g.kind==="scene");
+  if(sum<MIN_VIDEO&&sc.length){ const add=(MIN_VIDEO-sum)/sc.length; sc.forEach(g=>{ g.dur+=add; }); }
   let t=0; segs.forEach(g=>{ g.t0=t; t+=g.dur; });
   return {segs,total:t};
 }
@@ -2095,13 +2117,68 @@ async function playChapter(s,ch,record,opts={}){
   } else setPlayMsg(hidden?"Recording stopped because the tab was hidden. Keep the tab visible and try again.":finished?"Preview finished.":"Stopped.");
   save(); render(); return out;
 }
+/* ---- bulk download: record several parts and save them in one ZIP with captions and a posting plan ---- */
+const CRC_T=(()=>{ const t=new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1; t[n]=c>>>0; } return t; })();
+function crc32(u8){ let c=0xFFFFFFFF; for(let i=0;i<u8.length;i++) c=CRC_T[(c^u8[i])&255]^(c>>>8); return (c^0xFFFFFFFF)>>>0; }
+// A plain (stored, uncompressed) ZIP: videos are already compressed, and every computer can open it
+async function makeZip(files){
+  const enc=new TextEncoder(), parts=[], central=[]; let off=0;
+  const d=new Date(), dt=((d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1)), dd=(((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate());
+  for(const f of files){
+    const data=f.data instanceof Blob?new Uint8Array(await f.data.arrayBuffer()):enc.encode(f.data);
+    const name=enc.encode(f.name), crc=crc32(data);
+    const h=new DataView(new ArrayBuffer(30)); h.setUint32(0,0x04034b50,true); h.setUint16(4,20,true); h.setUint16(6,0x0800,true); h.setUint16(8,0,true);
+    h.setUint16(10,dt,true); h.setUint16(12,dd,true); h.setUint32(14,crc,true); h.setUint32(18,data.length,true); h.setUint32(22,data.length,true); h.setUint16(26,name.length,true); h.setUint16(28,0,true);
+    parts.push(h,name,data);
+    const c=new DataView(new ArrayBuffer(46)); c.setUint32(0,0x02014b50,true); c.setUint16(4,20,true); c.setUint16(6,20,true); c.setUint16(8,0x0800,true); c.setUint16(10,0,true);
+    c.setUint16(12,dt,true); c.setUint16(14,dd,true); c.setUint32(16,crc,true); c.setUint32(20,data.length,true); c.setUint32(24,data.length,true); c.setUint16(28,name.length,true); c.setUint32(42,off,true);
+    central.push(c,name); off+=30+name.length+data.length;
+  }
+  const csize=central.reduce((a,x)=>a+x.byteLength,0);
+  const e=new DataView(new ArrayBuffer(22)); e.setUint32(0,0x06054b50,true); e.setUint16(8,files.length,true); e.setUint16(10,files.length,true); e.setUint32(12,csize,true); e.setUint32(16,off,true);
+  return new Blob([...parts,...central,e],{type:"application/zip"});
+}
+// Suggested posting slots: from tomorrow, at the series' posting times
+function bulkSlots(s,n){ const times=(s.times||["19:00"]).slice(0,Math.max(1,s.perDay||1)), out=[]; const d=new Date(); d.setDate(d.getDate()+1);
+  for(let k=0;out.length<n;k++){ const day=new Date(d); day.setDate(d.getDate()+Math.floor(k/times.length)); const tm=times[k%times.length];
+    out.push(`${day.getFullYear()}-${String(day.getMonth()+1).padStart(2,"0")}-${String(day.getDate()).padStart(2,"0")}`+" "+tm); } return out; }
+const csvCell=v=>`"${String(v==null?"":v).replace(/"/g,'""')}"`;
+function bulkCaptions(s,ch){ const tt=chapterPost(s,ch,"tiktok"), ig=chapterPost(s,ch,"instagram"), tags=(tt.tags||[]).join(" ");
+  return {short:tt.text, long:ig.text, tags, text:`${s.title}, Part ${ch.n}: ${ch.title}\r\n\r\nSHORT CAPTION (TikTok, Shorts, Snapchat)\r\n${tt.text}\r\n${tags}\r\n\r\nLONG CAPTION (Instagram, Facebook, YouTube)\r\n${ig.text}\r\n${tags}\r\n\r\nTurn on the platform's AI-generated content label when you post.\r\n`}; }
+async function bulkExport(s,list){
+  if(tmp.play||tmp.bulk){ toast("A video is already being made. Wait for it or press Stop."); return; }
+  if(!(window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream)){ toast("This browser can't export video. Use Chrome or Edge on a computer."); return; }
+  tmp.bulk={sid:s.id,n:list.length,i:0,stop:false};
+  const files=[], rows=[["Part","Title","Video file","Suggested post time","Short caption","Long caption","Hashtags"]], done=[], slots=bulkSlots(s,list.length);
+  let why="";
+  for(let k=0;k<list.length;k++){
+    const ch=list[k]; if(tmp.bulk.stop){ why="stopped"; break; }
+    tmp.bulk.i=k+1; tmp.storyCh=ch.n; tmp.playMsg=""; render();
+    const blob=await playChapter(s,ch,true,{keep:true});
+    if(!blob){ why=tmp.bulk&&tmp.bulk.stop?"stopped":document.hidden?"hidden":"failed"; break; }
+    const base=`part-${String(ch.n).padStart(2,"0")}`, vid=`${base}.${blob.type.includes("mp4")?"mp4":"webm"}`, cap=bulkCaptions(s,ch);
+    files.push({name:vid,data:blob},{name:`${base}-caption.txt`,data:cap.text});
+    rows.push([ch.n,ch.title,vid,slots[k],cap.short,cap.long,cap.tags]); done.push(ch);
+  }
+  tmp.bulk=null;
+  if(!done.length){ setPlayMsg(why==="hidden"?"Stopped because the tab was hidden. Keep this tab open and visible while videos are made.":"No videos were made."); render(); return; }
+  setPlayMsg("Packing the ZIP…");
+  files.push({name:"schedule.csv",data:"\ufeff"+rows.map(r=>r.map(csvCell).join(",")).join("\r\n")+"\r\n"},
+    {name:"README.txt",data:`${s.title}: ${done.length} video${done.length>1?"s":""}\r\n\r\nEach part has a video and a caption file. schedule.csv opens in Excel or Google Sheets and lists a suggested post time for each part, at your series posting times (${(s.times||[]).slice(0,s.perDay||1).join(", ")}), one slot after another from tomorrow. Upload the videos in order to TikTok, YouTube, Instagram or Facebook and schedule them for those times.\r\n`});
+  const zip=await makeZip(files), name=`${slug(s.title)}-parts-${done[0].n}-to-${done[done.length-1].n}.zip`;
+  try{ await saveBlob(zip,name); done.forEach(ch=>{ if(!ch.savedAt) ch.savedAt=now(); });
+    log(`Downloaded ${done.length} videos for ${s.title} in one ZIP (${(zip.size/1048576).toFixed(1)} MB).`);
+    setPlayMsg(`Saved ${name}`); toast(why?`Saved ${done.length} of ${list.length} videos. The rest were ${why==="hidden"?"stopped because the tab was hidden":"not made"}.`:`Saved ${done.length} videos in one ZIP.`); }
+  catch(e){ setPlayMsg("Download cancelled."); }
+  save(); render();
+}
 // A hidden tab stops drawing frames, which would ruin a recording, so stop it cleanly instead
 document.addEventListener("visibilitychange",()=>{ if(document.hidden&&tmp.play&&tmp.play.record&&tmp.play.abort) tmp.play.abort(); });
 
 /* ================= STORY STUDIO: screens ================= */
 function nsDraft(){
   if(!tmp.ns){ const c=connected(); const pref=["x","tiktok"].filter(k=>c.includes(k));
-    tmp.ns={genre:"rotate",idea:"",setting:"Lagos, Nigeria",total:20,length:"long",rating:"teen",language:S.brief.language||"English",platforms:pref.length?pref:c.slice(0,2),time:"19:00",perDay:1}; }
+    tmp.ns={genre:"rotate",idea:"",setting:"Lagos, Nigeria",total:20,length:"long",rating:"teen",language:S.brief.language||"English",platforms:pref.length?pref:c.slice(0,2),time:"19:00",perDay:1,castBg:"setting",castLead:"any",castAges:"any"}; }
   return tmp.ns;
 }
 const gPill=k=>`<span class="pill gpill" style="background:${G(k).pal[1]}">${esc(G(k).name)}</span>`;
@@ -2121,6 +2198,11 @@ function vStories(){
       <label class="f">Part length<select id="ns_length" data-ns="length">${Object.entries(LENGTHS).map(([k,v])=>`<option value="${k}" ${k===d.length?"selected":""}>${v.label}</option>`).join("")}</select></label></div>
     <div class="row"><label class="f">Rating<select id="ns_rating" data-ns="rating">${Object.entries(RATINGS).map(([k,v])=>`<option value="${k}" ${k===d.rating?"selected":""} title="${esc(v)}">${esc(v.split(":")[0])}</option>`).join("")}</select></label>
       <label class="f">Language<select id="ns_language" data-ns="language">${LANGS.map(l=>`<option ${l===d.language?"selected":""}>${l}</option>`).join("")}</select></label></div>
+    <div><div class="sub" style="font-weight:600;font-size:12.5px;margin-bottom:6px">Characters</div>
+    <label class="f">Background<select id="ns_castbg" data-ns="castBg">${Object.entries(CAST_BG).map(([k,v])=>`<option value="${k}" ${k===(d.castBg||"setting")?"selected":""}>${esc(v)}</option>`).join("")}</select></label>
+    <div class="row" style="margin-top:10px"><label class="f">Main character<select id="ns_castlead" data-ns="castLead">${Object.entries(CAST_LEAD).map(([k,v])=>`<option value="${k}" ${k===(d.castLead||"any")?"selected":""}>${esc(v)}</option>`).join("")}</select></label>
+      <label class="f">Ages<select id="ns_castages" data-ns="castAges">${Object.entries(CAST_AGES).map(([k,v])=>`<option value="${k}" ${k===(d.castAges||"any")?"selected":""}>${esc(v)}</option>`).join("")}</select></label></div>
+    <p class="sub" style="margin-top:6px">The bot writes the characters this way and draws them to match in every picture.</p></div>
     <div><div class="sub" style="font-weight:600;font-size:12.5px;margin-bottom:6px">Post to</div><div class="chips">${Object.keys(PLATFORMS).map(k=>`<label class="chip" style="cursor:pointer;${S.accounts[k].connected?"":"opacity:.55"}"><input type="checkbox" data-nsplat="${k}" ${d.platforms.includes(k)?"checked":""}> ${P(k).name}</label>`).join("")}</div>
       <p class="sub" style="margin-top:6px">Faded platforms aren't linked yet. Their parts wait until you link them in Accounts.</p></div>
     <div class="row"><label class="f">New part at<input type="text" id="ns_time" data-ns="time" value="${esc(d.time)}" placeholder="19:00"></label>
@@ -2179,7 +2261,13 @@ function vSeries(s){
       <button class="btn primary" data-act="story-write" data-id="${s.id}" ${busy||written>=s.total?"disabled":""}>${busy?`<span class="spin"></span> Writing Part ${busy}…`:written>=s.total?"All parts written":ICON.spark+` Write Part ${maxN(s)+1} now`}</button>
       ${s.status!=="done"?`<button class="btn" data-act="story-pause" data-id="${s.id}">${s.status==="active"?"Pause":"Resume"}</button>`:""}
       <button class="btn" data-act="story-settings" data-id="${s.id}">Posting settings</button>
-      <span class="sp"></span><button class="btn ghost danger" data-act="story-del" data-id="${s.id}">Delete series</button></div>
+      <span class="sp"></span><button class="btn" data-act="story-write-more" data-id="${s.id}" ${busy||written>=s.total||tmp.bulk?"disabled":""} title="Writes up to 5 more parts, one after another">Write 5 more parts</button></div>
+    <div class="toolbar" style="margin-top:8px"><b style="font-size:13px">Bulk download</b>
+      <button class="btn" data-act="bulk-dl" data-mode="new" data-id="${s.id}" ${tmp.bulk||tmp.play||!s.chapters.length?"disabled":""}>Download new videos (${s.chapters.filter(c=>!c.savedAt).length})</button>
+      <button class="btn" data-act="bulk-dl" data-mode="all" data-id="${s.id}" ${tmp.bulk||tmp.play||!s.chapters.length?"disabled":""}>Download all videos (${s.chapters.length})</button>
+      <span class="sub">One ZIP with every video, its captions and a schedule.csv of suggested post times.</span></div>
+    ${tmp.bulk&&tmp.bulk.sid===s.id?`<div class="banner info" style="margin-top:10px"><span class="spin"></span><div><b>Making video ${tmp.bulk.i} of ${tmp.bulk.n}.</b> Each video records in real time, so this takes a few minutes per part. Keep this tab open and visible until the ZIP downloads. ${tmp.bulk.stop?"Stopping after this video…":`<button class="btn sm" data-act="bulk-stop">Stop after this video</button>`}</div></div>`:""}
+    <div class="toolbar" style="margin-top:8px"><span class="sp"></span><button class="btn ghost danger" data-act="story-del" data-id="${s.id}">Delete series</button></div>
   </section>
   ${ch?videoPanel(s,ch):""}
   <section class="panel"><div class="panel-head"><h2>Parts</h2></div>
@@ -2292,6 +2380,14 @@ Object.assign(handlers,{
   "vid-play":()=>{ const c=currentStory(); if(c) playChapter(c.s,c.ch,false); return "async"; },
   "vid-export":()=>{ const c=currentStory(); if(c) playChapter(c.s,c.ch,true); return "async"; },
   "vid-stop":()=>{ if(tmp.play) tmp.play.stop=true; },
+  "bulk-dl":(el)=>{ const s=S.stories.series.find(x=>x.id===el.dataset.id); if(!s) return "noop";
+    const list=s.chapters.slice().sort((a,b)=>a.n-b.n).filter(c=>el.dataset.mode==="all"||!c.savedAt);
+    if(!list.length){ toast("Every part is already downloaded. Use Download all videos to get them again."); return "noop"; }
+    bulkExport(s,list); return "async"; },
+  "bulk-stop":()=>{ if(tmp.bulk){ tmp.bulk.stop=true; toast("Stopping after this video. The finished ones will download."); } },
+  "story-write-more":(el)=>{ const s=S.stories.series.find(x=>x.id===el.dataset.id); if(!s) return "noop";
+    (async()=>{ for(let k=0;k<5&&s.chapters.length<s.total;k++){ const before=s.chapters.length; await writeNext(s,false); if(s.chapters.length===before) break; } render(); })();
+    return "async"; },
   "yt-upload":()=>{ const c=currentStory(); if(!c) return "noop";
     const p=chPosts(c.s,c.ch.n).find(x=>x.platform==="youtube"&&x.status!=="posted"&&!x.ytId);
     if(p&&p.status!=="approved") p.status="approved";
