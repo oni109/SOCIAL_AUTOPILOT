@@ -1,8 +1,17 @@
-// Story narration: turns text into speech through a voice service, for the narrated story videos.
-// Set one key in .env: ELEVENLABS_API_KEY, OPENAI_API_KEY or GOOGLE_TTS_API_KEY (see README).
+// Story narration: turns text into speech for the narrated story videos.
+// Online voices: set one key in .env: ELEVENLABS_API_KEY, OPENAI_API_KEY or GOOGLE_TTS_API_KEY.
 // With more than one, TTS_PROVIDER picks (elevenlabs, openai or google).
+// Offline voices (free, no key, nothing leaves your computer):
+//   - Piper: natural-sounding voices. Run `npm run get-voice` once to download it into ./piper,
+//     or point PIPER_PATH at piper(.exe) and PIPER_VOICES at a folder of .onnx voices.
+//   - Your computer's own voices: Windows (built in), macOS (say) or Linux (espeak-ng, if installed).
+// Set OFFLINE_VOICES=off to hide the offline voices. See README.
 
 const crypto = require("crypto");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawn } = require("child_process");
 
 const KEYS = {
   elevenlabs: process.env.ELEVENLABS_API_KEY || "",
@@ -45,6 +54,104 @@ async function voices() {
   }
   return [];
 }
+
+// ---------- offline voices ----------
+const OFFLINE = String(process.env.OFFLINE_VOICES || "on").toLowerCase() !== "off";
+const ROOT = __dirname;
+const exe = (n) => (process.platform === "win32" ? n + ".exe" : n);
+const PIPER = process.env.PIPER_PATH || path.join(ROOT, "piper", exe("piper"));
+const PIPER_VOICES = process.env.PIPER_VOICES || path.join(ROOT, "piper", "voices");
+
+function run(cmd, args, { input, env, timeout = 90000 } = {}) {
+  return new Promise((resolve) => {
+    let out = "", err = "", done = false;
+    let p;
+    try { p = spawn(cmd, args, { env: { ...process.env, ...(env || {}) }, windowsHide: true }); }
+    catch (e) { return resolve({ code: -1, out: "", err: e.message }); }
+    const fin = (code) => { if (!done) { done = true; clearTimeout(timer); resolve({ code, out, err }); } };
+    const timer = setTimeout(() => { try { p.kill(); } catch (_) {} fin(-2); }, timeout);
+    p.stdout.on("data", (d) => { out += d; });
+    p.stderr.on("data", (d) => { err += d; });
+    p.on("error", (e) => { err += e.message; fin(-1); });
+    p.on("close", fin);
+    if (input != null) { p.stdin.on("error", () => {}); p.stdin.end(input, "utf8"); }
+  });
+}
+const tmpFile = (ext) => path.join(os.tmpdir(), "autopilot-voice-" + crypto.randomBytes(6).toString("hex") + ext);
+const GENDER = { ryan: "male", joe: "male", john: "male", norman: "male", bryce: "male", kusal: "male", alan: "male", hfc_male: "male", northern_english_male: "male",
+  lessac: "female", amy: "female", kristin: "female", kathleen: "female", ljspeech: "female", hfc_female: "female", jenny_dioco: "female", alba: "female", southern_english_female: "female" };
+// "en_US-ryan-high.onnx" -> "Ryan: male, US English, high quality"
+function pretty(file) {
+  const m = file.replace(/\.onnx$/, "").match(/^([a-z]{2,3})_([A-Z]{2})-(.+?)(?:-(x_low|low|medium|high))?$/);
+  if (!m) return file.replace(/\.onnx$/, "");
+  const lang = m[1] === "en" ? ({ US: "US English", GB: "British English" }[m[2]] || "English (" + m[2] + ")") : m[1] + "-" + m[2];
+  const who = m[3].replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const sex = GENDER[m[3]] ? GENDER[m[3]] + ", " : "";
+  return `${who}: ${sex}${lang}${m[4] ? ", " + m[4].replace("x_", "extra ") + " quality" : ""}`;
+}
+const PS_LIST = "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Gender + '|' + $_.VoiceInfo.Culture }";
+const PS_SAY = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; if($env:TTS_VOICE){ $s.SelectVoice($env:TTS_VOICE) }; $s.Rate=0; $s.SetOutputToWaveFile($env:TTS_OUT); $s.Speak([IO.File]::ReadAllText($env:TTS_IN,[Text.Encoding]::UTF8)); $s.Dispose()";
+const ESPEAK_VOICES = [["en-us", "US English: male"], ["en-us+f3", "US English: female"], ["en-gb", "British English: male"], ["en-gb+f3", "British English: female"]];
+
+let local = null; // { at, list: [{ id, name }], engines: { piper, system } }
+async function findLocal() {
+  if (!OFFLINE) return { list: [], engines: {} };
+  if (local && Date.now() - local.at < 10 * 60000) return local;
+  const list = [], engines = {};
+  // Piper: every .onnx voice (with its .onnx.json) in PIPER_VOICES
+  try {
+    if (fs.existsSync(PIPER)) {
+      const st = fs.statSync(PIPER_VOICES);
+      const files = st.isDirectory() ? fs.readdirSync(PIPER_VOICES).filter((f) => f.endsWith(".onnx")).map((f) => path.join(PIPER_VOICES, f)) : [PIPER_VOICES];
+      const rank = (f) => (/-high\.onnx$/.test(f) ? 0 : /-medium\.onnx$/.test(f) ? 1 : 2); // best quality first
+      files.filter((f) => fs.existsSync(f + ".json")).sort((x, y) => rank(x) - rank(y) || x.localeCompare(y))
+        .forEach((f) => list.push({ id: "piper:" + path.basename(f), name: pretty(path.basename(f)) + " (offline)" }));
+      if (list.length) engines.piper = true;
+    }
+  } catch (_) {}
+  // The computer's own voices
+  if (process.platform === "win32") {
+    const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", PS_LIST], { timeout: 30000 });
+    r.out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).forEach((l) => { const [name, gender, culture] = l.split("|");
+      list.push({ id: "sys:" + name, name: `${name.replace(/^Microsoft /, "").replace(/ Desktop$/, "")}: ${String(gender || "").toLowerCase()}, ${culture || ""} (built into Windows)` }); });
+    if (r.code === 0 && r.out.trim()) engines.system = "windows";
+  } else if (process.platform === "darwin") {
+    const r = await run("say", ["-v", "?"], { timeout: 15000 });
+    r.out.split("\n").forEach((l) => { const m = l.match(/^(.+?)\s{2,}([a-z]{2}[_-][A-Za-z]+)\s+#/); if (m && /^en/.test(m[2])) list.push({ id: "sys:" + m[1].trim(), name: `${m[1].trim()}: ${m[2]} (built into macOS)` }); });
+    if (r.code === 0) engines.system = "mac";
+  } else {
+    for (const bin of ["espeak-ng", "espeak"]) {
+      const r = await run(bin, ["--version"], { timeout: 10000 });
+      if (r.code === 0) { engines.system = bin; ESPEAK_VOICES.forEach(([id, name]) => list.push({ id: "sys:" + id, name: name + " (eSpeak, robotic)" })); break; }
+    }
+  }
+  local = { at: Date.now(), list: list.slice(0, 60), engines };
+  return local;
+}
+
+async function speakLocal(text, voice) {
+  const out = tmpFile(".wav"), cleanup = [out];
+  try {
+    let r;
+    if (voice.startsWith("piper:")) {
+      const name = voice.slice(6), dir = fs.statSync(PIPER_VOICES).isDirectory() ? PIPER_VOICES : path.dirname(PIPER_VOICES);
+      const model = path.join(dir, path.basename(name));
+      r = await run(PIPER, ["--model", model, "--output_file", out, "--sentence_silence", "0.25"], { input: text });
+    } else if (process.platform === "win32") {
+      const inp = tmpFile(".txt"); cleanup.push(inp); fs.writeFileSync(inp, text, "utf8");
+      r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", PS_SAY], { env: { TTS_IN: inp, TTS_OUT: out, TTS_VOICE: voice.slice(4) } });
+    } else if (process.platform === "darwin") {
+      const inp = tmpFile(".txt"); cleanup.push(inp); fs.writeFileSync(inp, text, "utf8");
+      r = await run("say", ["-v", voice.slice(4), "-f", inp, "-o", out, "--data-format=LEI16@22050"]);
+    } else {
+      const inp = tmpFile(".txt"); cleanup.push(inp); fs.writeFileSync(inp, text, "utf8");
+      r = await run((local && local.engines.system) || "espeak-ng", ["-v", voice.slice(4), "-s", "160", "-f", inp, "-w", out]);
+    }
+    if (r.code !== 0 || !fs.existsSync(out) || fs.statSync(out).size < 100) throw new Error("Offline voice failed (" + r.code + "): " + (r.err || "").slice(0, 300));
+    return { type: "audio/wav", buf: fs.readFileSync(out) };
+  } finally { cleanup.forEach((f) => fs.rm(f, { force: true }, () => {})); }
+}
+const isLocal = (v) => /^(piper|sys):/.test(v || "");
 
 // Small memory cache so a preview and the export that follows don't pay twice
 const cache = new Map();
@@ -95,15 +202,19 @@ async function speak(text, voice) {
   throw new Error("no provider");
 }
 
+// Online voices first, then offline ones (Piper before the computer's own voices)
+async function allVoices() {
+  const online = PROVIDER ? await voices() : [], off = await findLocal();
+  return { list: [...online, ...off.list], online: online.length, offline: off.list.length };
+}
 async function status(req, res) {
-  if (!PROVIDER) return send(res, 200, { available: false });
   if (!allowed(req)) return send(res, 200, { available: false, keyRequired: true });
-  const list = await voices();
-  send(res, 200, { available: list.length > 0, provider: NAMES[PROVIDER], voices: list, default: list[0] ? list[0].id : "" });
+  const v = await allVoices();
+  const name = [v.online ? NAMES[PROVIDER] : "", v.offline ? "offline" : ""].filter(Boolean).join(" and ");
+  send(res, 200, { available: v.list.length > 0, provider: name, offline: v.offline > 0, voices: v.list, default: v.list[0] ? v.list[0].id : "" });
 }
 
 async function synth(req, res) {
-  if (!PROVIDER) return send(res, 503, { error: "Narration isn't set up. Add a voice service key to .env (see README)." });
   if (!allowed(req)) return send(res, 403, { error: "Not allowed." });
   if (limited(req.socket.remoteAddress)) return send(res, 429, { error: "Too many narration requests. Try again in a few minutes." });
   let body = "";
@@ -111,18 +222,18 @@ async function synth(req, res) {
   let text, voice;
   try { const b = JSON.parse(body); text = String(b.text || "").replace(/\s+/g, " ").trim().slice(0, 600); voice = String(b.voice || ""); } catch (_) { return send(res, 400, { error: "Bad request" }); }
   if (!text) return send(res, 400, { error: "Nothing to say." });
-  const ids = (await voices()).map((v) => v.id);
+  const ids = (await allVoices()).list.map((v) => v.id);
   if (!ids.includes(voice)) voice = ids[0];
-  if (!voice) return send(res, 503, { error: "No voices are available from the voice service." });
-  const key = crypto.createHash("sha1").update(PROVIDER + "|" + voice + "|" + text).digest("hex");
+  if (!voice) return send(res, 503, { error: "No voices are set up. Run npm run get-voice for a free offline voice, or add a voice service key (see README)." });
+  const key = crypto.createHash("sha1").update((isLocal(voice) ? "local" : PROVIDER) + "|" + voice + "|" + text).digest("hex");
   try {
     let out = cache.get(key);
-    if (!out) { out = await speak(text, voice); remember(key, out); }
+    if (!out) { out = isLocal(voice) ? await speakLocal(text, voice) : await speak(text, voice); remember(key, out); }
     res.writeHead(200, { "Content-Type": out.type, "Content-Length": out.buf.length, "Cache-Control": "private, max-age=86400" });
     res.end(out.buf);
   } catch (e) {
     console.error(e.message);
-    send(res, 502, { error: "The voice service didn't answer. Check your key and credit." });
+    send(res, 502, { error: isLocal(voice) ? "The offline voice didn't work. See the server window for details." : "The voice service didn't answer. Check your key and credit." });
   }
 }
 
@@ -132,4 +243,15 @@ function route(req, res, url) {
   return false;
 }
 
-module.exports = { route, provider: () => NAMES[PROVIDER] || "" };
+// One line for the server's startup message
+async function describe() {
+  const off = await findLocal();
+  const parts = [];
+  if (PROVIDER) parts.push(NAMES[PROVIDER] + " voices");
+  if (off.engines.piper) parts.push("offline Piper voices");
+  if (off.engines.system) parts.push("your computer's built-in voices");
+  return parts.length ? "Story narration: " + parts.join(", ") + "."
+    : "Note: story narration is off. Run npm run get-voice for a free offline voice, or add a voice service key (see README).";
+}
+
+module.exports = { route, provider: () => NAMES[PROVIDER] || "", describe };

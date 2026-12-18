@@ -353,7 +353,7 @@ function migrate(){
     settings:{autoNew:true, rotate:["thriller","romance","fantasy","horror","mystery","scifi","folklore","drama"], rotIdx:0, ahead:1, images:"ai", exclusive:false},
     series:[exampleSeries()]
   };
-  const ss=S.stories.settings; if(!ss.style) ss.style="cinematic"; if(ss.voice==null) ss.voice="auto";
+  const ss=S.stories.settings; if(!ss.style) ss.style="cinematic"; if(ss.voice==null) ss.voice="auto"; if(!ss.toon) ss.toon="cartoon";
   // give the example story saved before this update its narration
   const ex=S.stories.series.find(x=>x.id==="ser_example"), c1=ex&&ex.chapters.find(c=>c.n===1);
   if(c1&&c1.engine==="example"&&!c1.hook&&c1.scenes.length===EX_CINE.length){ c1.hook=EX_HOOK; c1.scenes.forEach((sc,i)=>{ if(!sc.narration) Object.assign(sc,EX_CINE[i]); }); }
@@ -1642,10 +1642,18 @@ function hexA(hex,a){ const n=parseInt(hex.slice(1),16); return `rgba(${n>>16&25
 
 /* ---- pictures ---- */
 tmp.imgCache={};
-const imgKey=(s,ch,i)=>`${s.id}|${ch.n}|${i}`;
+const TOONS={cartoon:["Cartoon","2D cartoon animation still, bold clean outlines, flat vibrant colours, expressive characters with big readable faces, animated TV series style"],
+  anime:["Anime","anime key visual, cel shading, clean line art, expressive characters, detailed painted background"],
+  comic:["Comic book","comic book panel, bold black ink lines, halftone shading, dramatic flat colours, graphic novel style"],
+  "3d":["3D animated","3D animated film still, stylised characters with expressive faces, soft global illumination, vibrant colours"]};
+const isToon=()=>S.stories.settings.style==="cartoon";
+const picLook=()=>isToon()?(TOONS[S.stories.settings.toon]?S.stories.settings.toon:"cartoon"):"real";
+const imgKey=(s,ch,i)=>`${s.id}|${ch.n}|${i}|${picLook()}`;
 function imgPrompt(s,sc){
   const who=(s.characters||[]).filter(c=>c.look&&sc.image.includes(c.name)).map(c=>`${c.name} is ${c.look}`).join(". ");
-  return `${sc.image}. ${who}. Setting: ${s.setting||""}. Cinematic digital painting, ${G(s.genre).name.toLowerCase()} atmosphere, ${sc.mood||""} mood, dramatic lighting, rich detail, vertical composition, no text, no letters, no watermark`.slice(0,1100);
+  const look=picLook()==="real"?`Cinematic digital painting, ${G(s.genre).name.toLowerCase()} atmosphere, ${sc.mood||""} mood, dramatic lighting, rich detail`
+    :`${TOONS[picLook()][1]}, ${G(s.genre).name.toLowerCase()} story, ${sc.mood||""} mood, same character designs in every scene`;
+  return `${sc.image}. ${who}. Setting: ${s.setting||""}. ${look}, vertical composition, no text, no letters, no speech bubbles, no watermark`.slice(0,1100);
 }
 function loadImg(src,timeout){
   return new Promise(res=>{ const im=new Image(); let done=false; const fin=v=>{ if(!done){ done=true; res(v); } };
@@ -1689,7 +1697,7 @@ async function voiceRefresh(){
   if(view==="stories") render();
 }
 function voiceId(){ const v=tmp.voice, set=S.stories.settings;
-  if(!v||!v.available||set.voice==="off"||set.style!=="cinematic") return "";
+  if(!v||!v.available||set.voice==="off"||set.style==="classic") return "";
   const ids=(v.voices||[]).map(x=>x.id); return ids.includes(set.voice)?set.voice:(v.default||ids[0]||""); }
 function voiceClip(text,voice){ const key=voice+"|"+text; if(tmp.voiceCache[key]) return tmp.voiceCache[key];
   const p=(async()=>{ const r=await ytFetch("api/voice",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,voice})});
@@ -1716,7 +1724,7 @@ async function loadNarration(s,ch,onProgress){
 // nar: narration clips from loadNarration, null for none, or left out to estimate timing for display
 function videoPlan(s,ch,nar){
   const segs=[];
-  if(S.stories.settings.style==="cinematic"){
+  if(S.stories.settings.style!=="classic"){
     const guess=nar===undefined&&!!voiceId();
     const add=(seg,min,silent)=>{ const v=nar&&seg.key?nar[seg.key]:null; seg.voice=v||null;
       seg.dur=v?Math.max(min,v.dur+NARR_LEAD+.4):guess&&seg.text?Math.max(min,wordCount(seg.text)/2.6+.6):silent; segs.push(seg); };
@@ -1798,10 +1806,95 @@ function shade(ctx,top,bottom){
   gr.addColorStop(0,`rgba(0,0,0,${top})`); gr.addColorStop(.28,"rgba(0,0,0,0)"); gr.addColorStop(.45,"rgba(0,0,0,0)"); gr.addColorStop(1,`rgba(0,0,0,${bottom})`);
   ctx.fillStyle=gr; ctx.fillRect(0,0,VW,VH);
 }
+/* ---- cartoon mode: motion-comic panels, bounce, speech bubbles, sound words ---- */
+const easeBack=x=>{ x=Math.min(1,Math.max(0,x)); const c=1.9; return 1+(c+1)*Math.pow(x-1,3)+c*Math.pow(x-1,2); };
+const BLUR=new WeakMap();
+function blurredCopy(img){ if(BLUR.has(img)) return BLUR.get(img);
+  const c=document.createElement("canvas"); c.width=180; c.height=320; const x=c.getContext("2d");
+  try{ x.filter="blur(7px) saturate(1.35) brightness(.62)"; }catch(e){}
+  const r=Math.max(200/img.naturalWidth,340/img.naturalHeight); x.drawImage(img,(180-img.naturalWidth*r)/2,(320-img.naturalHeight*r)/2,img.naturalWidth*r,img.naturalHeight*r);
+  BLUR.set(img,c); return c; }
+let HALFTONE=null;
+function halftone(ctx){ if(!HALFTONE){ const c=document.createElement("canvas"); c.width=c.height=18; const x=c.getContext("2d"); x.fillStyle="#fff"; x.beginPath(); x.arc(9,9,2.6,0,7); x.fill(); HALFTONE=c; } return ctx.createPattern(HALFTONE,"repeat"); }
+function rrect(ctx,x,y,w,h,r){ ctx.beginPath(); if(ctx.roundRect) ctx.roundRect(x,y,w,h,r); else ctx.rect(x,y,w,h); }
+// A character's quoted line in this scene, for a speech bubble
+function sceneQuote(sc){ const m=String(sc.onScreen+" "+(sc.narration||"")).match(/[“"]([^”"]{3,140})[”"]/); return m?m[1].trim():""; }
+const SOUND_WORDS={impact:"BOOM!",thunder:"KRA-KOOM!",whoosh:"WHOOSH!",heartbeat:"BA-DUM",stinger:"!?",glitch:"BZZZT!",bell:"DING!"};
+function burst(ctx,x,y,word,k,acc,rot){ if(k<=0) return;
+  ctx.save(); ctx.translate(x,y); ctx.rotate(rot); ctx.scale(k,k);
+  const n=14, R=word.length>6?150:118; ctx.beginPath();
+  for(let i=0;i<n*2;i++){ const a=i*Math.PI/n, rr=i%2?R*.62:R; ctx.lineTo(Math.cos(a)*rr*1.25,Math.sin(a)*rr*.78); }
+  ctx.closePath(); ctx.fillStyle=acc; ctx.fill(); ctx.lineWidth=6; ctx.strokeStyle="#111"; ctx.stroke();
+  ctx.font=`900 ${word.length>6?44:56}px ${FONT_D}`; ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.lineJoin="round";
+  ctx.lineWidth=12; ctx.strokeStyle="#111"; ctx.strokeText(word,0,4); ctx.fillStyle="#fff"; ctx.fillText(word,0,4);
+  ctx.restore(); }
+function bubble(ctx,text,x,y,k,left){ if(k<=0) return;
+  ctx.save(); ctx.font=`800 34px ${FONT_D}`; const lines=wrapLines(ctx,text,440).slice(0,4); const lh=42;
+  const w=Math.min(500,Math.max(...lines.map(l=>ctx.measureText(l).width))+56), h=lines.length*lh+40;
+  ctx.translate(x,y); ctx.scale(k,k);
+  const bx=left?-30:-w+30, by=-h-34;
+  ctx.fillStyle="#fff"; ctx.strokeStyle="#111"; ctx.lineWidth=5;
+  rrect(ctx,bx,by,w,h,28); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(left?bx+50:bx+w-90,by+h-3); ctx.lineTo(left?bx+20:bx+w-20,by+h+40); ctx.lineTo(left?bx+100:bx+w-40,by+h-3); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillRect(left?bx+46:bx+w-94,by+h-9,58,10);
+  ctx.fillStyle="#111"; ctx.textAlign="center"; ctx.textBaseline="middle";
+  lines.forEach((l,i)=>ctx.fillText(l,bx+w/2,by+24+lh/2+i*lh-2));
+  ctx.restore(); }
+function lightning(ctx,local,seed){ const hits=[.15,.55+(seed%7)/20]; hits.forEach((h,j)=>{ const d=local-h; if(d<0||d>.22) return;
+  ctx.save(); ctx.globalAlpha=.75*(1-d/.22); ctx.fillStyle="#fff"; ctx.fillRect(0,0,VW,VH); ctx.globalAlpha=1;
+  const r=rand(seed+j*31); let x=120+r()*480, y=0; ctx.strokeStyle="#fffbe6"; ctx.lineWidth=7; ctx.shadowColor="#fff"; ctx.shadowBlur=24; ctx.beginPath(); ctx.moveTo(x,y);
+  while(y<VH*.6){ x+=(r()-.5)*110; y+=50+r()*60; ctx.lineTo(x,y); } ctx.stroke(); ctx.restore(); }); }
+function toonSeg(ctx,s,ch,seg,local,img,t){
+  const g=G(s.genre), acc=g.pal[2], p=Math.min(1,local/seg.dur), seed=hash(s.id+seg.kind+(seg.i||0)), r=rand(seed);
+  const sc=seg.sc||{}, sfx=sc.sfx||"", beat=seg.kind==="hook"?"hook":seg.beat;
+  // background: a soft, darker copy of the picture drifting slowly, plus halftone dots
+  if(img) ctx.drawImage(blurredCopy(img),-60+Math.sin(t*.35+seed)*40,-80+Math.cos(t*.27)*30,VW+120,VH+160);
+  else drawBg(ctx,null,g,seed,p);
+  ctx.save(); ctx.globalAlpha=.09; ctx.fillStyle=halftone(ctx); ctx.translate(-(t*10)%18,(t*6)%18-18); ctx.fillRect(0,0,VW+18,VH+18); ctx.restore();
+  // the panel: bounces in, bobs, tilts; shakes on a twist, pushes in on a cliffhanger, pulses on a heartbeat
+  const X=50,Y=168,W=620,H=860, cx=X+W/2, cy=Y+H/2;
+  let k=easeBack(local/.55)*(1+.012*Math.sin(t*2.3)), ang=((r()-.5)*4.4+Math.sin(t*1.25+seed)*.7)*Math.PI/180, dx=0, dy=Math.sin(t*2.3+seed)*7;
+  if(beat==="hook") k*=1+.1*Math.max(0,1-local/.5);
+  if(beat==="twist"&&local<.85){ const a=26*(1-local/.85); dx+=(Math.random()-.5)*a; dy+=(Math.random()-.5)*a; k*=1+.07*Math.max(0,1-local/.35); }
+  if(beat==="cliff"){ k*=1+.07*p; ang+=.035*p*(r()>.5?1:-1); }
+  if(sfx==="heartbeat"){ const ph=local%.82; k*=1+.03*Math.exp(-ph*12)+(ph>.25?.018*Math.exp(-(ph-.25)*12):0); }
+  if(sfx==="impact"&&local>.15&&local<.55){ const a=18*(1-(local-.15)/.4); dx+=(Math.random()-.5)*a; dy+=(Math.random()-.5)*a; }
+  ctx.save(); ctx.translate(cx+dx,cy+dy); ctx.rotate(ang); ctx.scale(k,k);
+  ctx.fillStyle="rgba(0,0,0,.5)"; rrect(ctx,-W/2+16,-H/2+22,W+20,H+20,32); ctx.fill();
+  ctx.fillStyle="#fff"; rrect(ctx,-W/2-10,-H/2-10,W+20,H+20,34); ctx.fill(); ctx.lineWidth=6; ctx.strokeStyle="#111"; ctx.stroke();
+  ctx.save(); rrect(ctx,-W/2,-H/2,W,H,26); ctx.clip();
+  const u=Math.max(W/VW,H/VH); ctx.translate(-VW*u/2,-VH*u/2); ctx.scale(u,u);
+  drawBg(ctx,img,g,seed,beat==="cliff"?Math.min(1,p*1.6):p); drawFx(ctx,g,t);
+  if(beat==="cliff"){ ctx.fillStyle=`rgba(0,0,0,${.3*p})`; ctx.fillRect(0,0,VW,VH); }
+  ctx.restore();
+  ctx.lineWidth=4; ctx.strokeStyle="#111"; rrect(ctx,-W/2,-H/2,W,H,26); ctx.stroke();
+  ctx.restore();
+  // effects that match the scene's sound
+  if(sfx==="rain"){ ctx.save(); ctx.strokeStyle="rgba(210,230,255,.55)"; ctx.lineWidth=3; for(let i=0;i<70;i++){ const x=(i*97.3)%VW, sp=1100+(i*37)%500, y=((t*sp+i*211)%(VH+200))-100; ctx.beginPath(); ctx.moveTo(x+y*.1,y); ctx.lineTo(x+y*.1+7,y+46); ctx.stroke(); } ctx.restore(); }
+  if(sfx==="thunder") lightning(ctx,local,seed);
+  if(sfx==="glitch"&&local<1.2){ ctx.save(); ctx.globalCompositeOperation="lighter"; for(let i=0;i<6;i++){ ctx.fillStyle=i%2?"rgba(255,0,80,.25)":"rgba(0,220,255,.25)"; ctx.fillRect(0,Math.random()*VH,VW,8+Math.random()*30); } ctx.restore(); }
+  if(sfx==="heartbeat"){ const ph=local%.82, v=.28*Math.exp(-ph*6); const rg=ctx.createRadialGradient(VW/2,VH/2,VH*.25,VW/2,VH/2,VH*.75); rg.addColorStop(0,"rgba(160,0,20,0)"); rg.addColorStop(1,`rgba(160,0,20,${v})`); ctx.fillStyle=rg; ctx.fillRect(0,0,VW,VH); }
+  // top label
+  textBlock(ctx,`${s.title} · ${ch.n===s.total?"Finale":"Part "+ch.n}`,{y:88,size:28,weight:700,font:FONT_B,color:"#fff",blur:10});
+  // comic sound word
+  const word=SOUND_WORDS[sfx]||(beat==="twist"?"!?":beat==="hook"?"":"");
+  if(word){ const wl=local-.18; burst(ctx,r()>.5?520:200,300,word,wl<0?0:wl>1.6?Math.max(0,1-(wl-1.6)/.25):easeBack(wl/.35),acc,(r()-.5)*.35+Math.sin(t*3)*.03); }
+  // speech bubble for a character's line
+  const q=seg.kind==="scene"?sceneQuote(sc):"", left=r()>.5;
+  if(q){ const bl=local-.4; bubble(ctx,q,left?110:610,760+Math.sin(t*2)*5,bl<0?0:easeBack(bl/.4),left); }
+  // narration captions, or the typed line, under the panel
+  shade(ctx,0,.75);
+  if(seg.voice) drawCaptions(ctx,seg.voice,local,VH*.875,acc);
+  else { const txt=seg.kind==="hook"?seg.text:sc.onScreen||""; const only=q&&txt.replace(/[“”"\s]/g,"")===q.replace(/[“”"\s]/g,"");
+    if(!only&&txt){ const size=txt.length<55?50:txt.length<85?44:38; textBlock(ctx,txt,{y:VH*.875,size,shown:Math.floor(txt.length*Math.min(1,local/Math.max(1,seg.dur*.45))),maxW:VW-90}); } }
+  if(beat==="hook") flash(ctx,local,.3,"#fff");
+  if(beat==="twist") flash(ctx,local,.3,"#fff");
+}
 function drawSeg(ctx,s,ch,seg,local,imgs,t){
   const g=G(s.genre), acc=g.pal[2], p=Math.min(1,local/seg.dur);
   const twistI=Math.max(0,ch.scenes.findIndex((_,i)=>cineBeat(ch,i)==="twist"));
   const img=seg.kind==="title"||seg.kind==="recap"?imgs[0]:seg.kind==="end"?imgs[imgs.length-1]:seg.kind==="hook"?imgs[twistI]:imgs[seg.i];
+  if(isToon()&&(seg.kind==="scene"||seg.kind==="hook")) return toonSeg(ctx,s,ch,seg,local,img,t);
   ctx.save();
   if(seg.kind==="hook"){ const z=1+.2*Math.max(0,1-local/.45); ctx.translate(VW/2,VH/2); ctx.scale(z,z); ctx.translate(-VW/2,-VH/2); } // punch-in
   if(seg.beat==="twist"&&local<.7){ const a=16*(1-local/.7); ctx.translate((Math.random()-.5)*a,(Math.random()-.5)*a); } // shake
@@ -1883,6 +1976,7 @@ const FX={
   rain(ac,out,t,dur){ const n=noiseSrc(ac); n.loop=true; const g=ac.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(.13,t+.6); g.gain.setValueAtTime(.13,t+Math.max(.7,dur-.6)); g.gain.linearRampToValueAtTime(0.0001,t+dur);
     n.connect(filt(ac,"highpass",900)).connect(filt(ac,"lowpass",7000)).connect(g).connect(out); n.start(t); n.stop(t+dur); },
   bell(ac,out,t){ [1,2.76,5.4,8.93].forEach((m,i)=>{ const o=osc(ac,"sine",196*m); o.connect(envG(ac,t,.005,.26/(i+1),3.6-i*.6)).connect(out); o.start(t); o.stop(t+4); }); },
+  pop(ac,out,t,hi){ const o=osc(ac,"sine",hi?620:260); o.frequency.setValueAtTime(hi?620:260,t); o.frequency.exponentialRampToValueAtTime(hi?1240:520,t+.09); o.connect(envG(ac,t,.004,hi?.16:.22,.12)).connect(out); o.start(t); o.stop(t+.18); },
   glitch(ac,out,t){ const r=rand(Math.floor(t*1000)); for(let k=0;k<10;k++){ const at=t+k*.07+r()*.03, o=osc(ac,"square",200+r()*1800); o.connect(envG(ac,at,.002,.1,.05)).connect(out); o.start(at); o.stop(at+.09); } },
   drums(ac,out,t,dur,vol){ const v=vol||1, pat=[0,.45,.68,1.13,1.35]; for(let k=0;k<dur-.4;k+=1.8) pat.forEach((p,i)=>{ const at=t+k+p; if(at>t+dur-.2) return;
     const o=osc(ac,"sine",120); o.frequency.setValueAtTime(i%2?230:140,at); o.frequency.exponentialRampToValueAtTime(i%2?115:68,at+.2); o.connect(envG(ac,at,.005,(i%2?.32:.58)*v,.25)).connect(out); o.start(at); o.stop(at+.3); }); }
@@ -1922,6 +2016,7 @@ function scheduleAudio(ac,out,s,ch,plan,t0,narrated){
     else { const f=FX[seg.sc.sfx]; if(f) f(ac,fx,t+.15,seg.dur-.15);
       if(seg.beat==="twist") FX.stinger(ac,fx,t+.02);
       if(seg.beat==="cliff") FX.riser(ac,fx,t,Math.min(3,seg.dur)); }
+    if(isToon()&&(seg.kind==="scene"||seg.kind==="hook")){ FX.pop(ac,fx,t+.03); if(seg.kind==="scene"&&sceneQuote(seg.sc)) FX.pop(ac,fx,t+.42,true); }
     if(seg.voice){ const src=ac.createBufferSource(); src.buffer=seg.voice.buf; const vg=ac.createGain(); vg.gain.value=1.2; src.connect(vg).connect(out); src.start(t+NARR_LEAD); } });
 }
 
@@ -1965,7 +2060,7 @@ async function playChapter(s,ch,record,opts={}){
     mime=pickMime(); rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:6e6}:undefined);
     rec.ondataavailable=e=>{ if(e.data&&e.data.size) chunks.push(e.data); };
   }
-  const t0=ac.currentTime+.25; scheduleAudio(ac,master,s,ch,plan,t0,!!nar);
+  const t0=ac.currentTime+.25; if(tmp.play&&tmp.play.id===id) tmp.play.t0=t0; scheduleAudio(ac,master,s,ch,plan,t0,!!nar);
   Object.assign(tmp.play,{ac,rec});
   if(rec) rec.start(500);
   let hidden=false;
@@ -2030,9 +2125,10 @@ function vStories(){
     <div><div class="sub" style="font-weight:600;font-size:12.5px;margin-bottom:6px">Genre rotation</div><div class="chips">${Object.keys(GENRES).map(k=>`<label class="chip" style="cursor:pointer"><input type="checkbox" data-rot="${k}" ${set.rotate.includes(k)?"checked":""}> ${esc(G(k).name)}</label>`).join("")}</div></div>
     <div class="row"><label class="f">Keep written ahead<select data-sset="ahead" id="ss_ahead">${[1,2,3,5].map(n=>`<option value="${n}" ${n==set.ahead?"selected":""}>${n} part${n>1?"s":""}</option>`).join("")}</select></label>
       <label class="f">Video pictures<select data-sset="images" id="ss_images"><option value="ai" ${set.images==="ai"?"selected":""}>AI pictures for every scene</option><option value="mood" ${set.images==="mood"?"selected":""}>Mood art only (no pictures)</option></select></label></div>
-    <div class="row"><label class="f">Video style<select data-sset="style" id="ss_style"><option value="cinematic" ${set.style==="cinematic"?"selected":""}>Cinematic: hook, build-up, twist, cliffhanger</option><option value="classic" ${set.style!=="cinematic"?"selected":""}>Classic: scenes with typed lines</option></select></label>
-      <label class="f">Narrator<select data-sset="voice" id="ss_voice" ${tmp.voice&&tmp.voice.available&&set.style==="cinematic"?"":"disabled"}>${tmp.voice&&tmp.voice.available?`<option value="off" ${set.voice==="off"?"selected":""}>No narration</option>${tmp.voice.voices.map(v=>`<option value="${esc(v.id)}" ${voiceId()===v.id?"selected":""}>${esc(v.name)}</option>`).join("")}`:`<option>${set.style==="cinematic"?"Needs a voice service":"Cinematic style only"}</option>`}</select></label></div>
-    <p class="sub">${set.style!=="cinematic"?"Classic videos show each scene's line typed on screen.":tmp.voice&&tmp.voice.available?`Cinematic videos open on a 3-second hook, then build up to a twist and end on the cliffhanger. ${set.voice==="off"?"Narration is off.":`A ${esc(tmp.voice.provider)} voice narrates each part, with captions that light up word by word. Each narrated part uses a little of your voice service's credit.`}`:"Cinematic videos open on a 3-second hook, then build up to a twist and end on the cliffhanger. For a narrator with word-by-word captions, run the app's server with a voice service key (ElevenLabs, OpenAI or Google, see README)."}</p>
+    <div class="row"><label class="f">Video style<select data-sset="style" id="ss_style"><option value="cinematic" ${set.style==="cinematic"?"selected":""}>Cinematic: hook, build-up, twist, cliffhanger</option><option value="cartoon" ${set.style==="cartoon"?"selected":""}>Cartoon: animated comic panels, speech bubbles</option><option value="classic" ${set.style==="classic"?"selected":""}>Classic: scenes with typed lines</option></select></label>
+      <label class="f">Narrator<select data-sset="voice" id="ss_voice" ${tmp.voice&&tmp.voice.available&&set.style!=="classic"?"":"disabled"}>${tmp.voice&&tmp.voice.available?`<option value="off" ${set.voice==="off"?"selected":""}>No narration</option>${tmp.voice.voices.map(v=>`<option value="${esc(v.id)}" ${voiceId()===v.id?"selected":""}>${esc(v.name)}</option>`).join("")}`:`<option>${set.style!=="classic"?"Needs a voice (see below)":"Cinematic and cartoon only"}</option>`}</select></label></div>
+    ${set.style==="cartoon"?`<div class="row"><label class="f">Cartoon look<select data-sset="toon" id="ss_toon">${Object.entries(TOONS).map(([k,[l]])=>`<option value="${k}" ${set.toon===k?"selected":""}>${l}</option>`).join("")}</select></label></div>`:""}
+    <p class="sub">${set.style==="classic"?"Classic videos show each scene's line typed on screen.":`${set.style==="cartoon"?"Cartoon videos turn each scene into a bouncing comic panel with speech bubbles for the characters' lines and comic sound words, and follow the same hook, build-up, twist and cliffhanger structure.":"Cinematic videos open on a 3-second hook, then build up to a twist and end on the cliffhanger."} ${tmp.voice&&tmp.voice.available?(set.voice==="off"?"Narration is off.":`A narrator reads each part, with captions that light up word by word.${String(voiceId()).startsWith("piper:")||String(voiceId()).startsWith("sys:")?" This voice runs on your computer, so it's free.":" Each narrated part uses a little of your voice service's credit."}`):"For a narrator, run npm run get-voice once for a free offline voice (or add a voice service key), then restart the server. See README."}`}</p>
     <label class="check"><input type="checkbox" data-sset="exclusive" ${set.exclusive?"checked":""}> Accounts running a story post only the story (no regular posts)</label>
     <p class="sub">${S.createOnly?"Create only: parts are never queued or posted. Export each video and copy its caption from the part's Video panel. Exporting marks a part as saved, and the bot keeps the chosen number of parts written ahead of your saved ones.":"Parts follow your review setting: while review is on, each part waits in the Post queue for your approval. Parts are written with the same AI as your posts; pictures come from a free AI image service, and when a picture can't load the video uses mood art."}</p>
   </section></div>
@@ -2099,20 +2195,20 @@ function chapterItem(s,c){
 function videoPanel(s,ch){
   const g=G(s.genre), set=S.stories.settings;
   return `<section class="panel" id="videoPanel"><div class="panel-head"><h2>Video: Part ${ch.n}</h2><span class="sp"></span><button class="btn sm ghost" data-act="vid-close">Close</button></div>
-  <p class="sub">${set.style==="cinematic"?`A vertical 9:16 cinematic video: a 3-second hook, the title, ${ch.n>1?"a quick recap, ":""}build-up scenes, a twist and a cliffhanger, then a follow card. ${voiceId()?"A narrator tells the story with captions that light up word by word.":"Story lines type onto the screen."}`:`A vertical 9:16 video: ${set.images==="mood"?"mood art":"a picture"} for every scene and story lines typed on screen.`} A ${esc(g.name.toLowerCase())} soundtrack plays underneath with a sound effect on every beat. Edit the lines, sounds and beats below, or add your own picture to any scene.</p>
+  <p class="sub">${set.style==="cartoon"?`A vertical 9:16 cartoon video in ${esc((TOONS[set.toon]||TOONS.cartoon)[0].toLowerCase())} style: bouncing comic panels, speech bubbles for quoted lines and comic sound words, with a hook, a twist and a cliffhanger. ${voiceId()?"A narrator reads the story with captions that light up word by word.":"Story lines type onto the screen."}`:set.style==="cinematic"?`A vertical 9:16 cinematic video: a 3-second hook, the title, ${ch.n>1?"a quick recap, ":""}build-up scenes, a twist and a cliffhanger, then a follow card. ${voiceId()?"A narrator tells the story with captions that light up word by word.":"Story lines type onto the screen."}`:`A vertical 9:16 video: ${set.images==="mood"?"mood art":"a picture"} for every scene and story lines typed on screen.`} A ${esc(g.name.toLowerCase())} soundtrack plays underneath with a sound effect on every beat. Edit the lines, sounds and beats below, or add your own picture to any scene.</p>
   <div class="vgrid">
     <div style="display:flex;flex-direction:column;gap:10px;min-width:0"><div class="stage" id="storyStage"></div>
       <div class="mono sub" id="playMsg" aria-live="polite" style="min-height:1.5em;text-align:center">${esc(tmp.playMsg||"")}</div>
       <div class="toolbar" style="justify-content:center">${tmp.play?`<button class="btn" data-act="vid-stop">Stop</button>`:`<button class="btn primary" data-act="vid-play">▶ Preview with sound</button><button class="btn" data-act="vid-export">Export video</button>${ytButton(s,ch)}`}</div>
       <p class="sub" style="text-align:center">Export records in real time (about ${Math.round(videoPlan(s,ch).total)} seconds). Chrome or Edge on a computer works best.</p>
       ${captionBox(s,ch)}</div>
-    <div style="min-width:0;display:flex;flex-direction:column;gap:12px">${set.style==="cinematic"?`<label class="f">Opening hook (the first 3 seconds)<input type="text" id="ch_hook" data-hook value="${esc(cineHook(s,ch))}"></label>
+    <div style="min-width:0;display:flex;flex-direction:column;gap:12px">${set.style!=="classic"?`<label class="f">Opening hook (the first 3 seconds)<input type="text" id="ch_hook" data-hook value="${esc(cineHook(s,ch))}"></label>
       ${ch.n>1?`<label class="f">Previously (recap line)<input type="text" id="ch_recap" data-recap value="${esc(cineRecap(s,ch))}"></label>`:""}`:""}
       <div class="scenes">${ch.scenes.map((sc,i)=>{ const x=tmp.imgCache[imgKey(s,ch,i)]; const src=x&&x.img?x.img.src:"";
       return `<div class="scene"><div class="thumb" style="${src?`background-image:url('${esc(src)}')`:`background:linear-gradient(160deg,${g.pal[1]},${g.pal[0]})`}"><b>${i+1}</b></div>
-      <div class="cap">${set.style==="cinematic"?`<select id="scb_${i}" data-scenebeat="${i}" aria-label="Beat for scene ${i+1}">${Object.entries(BEATS).map(([k,l])=>`<option value="${k}" ${cineBeat(ch,i)===k?"selected":""}>${l}</option>`).join("")}</select>
+      <div class="cap">${set.style!=="classic"?`<select id="scb_${i}" data-scenebeat="${i}" aria-label="Beat for scene ${i+1}">${Object.entries(BEATS).map(([k,l])=>`<option value="${k}" ${cineBeat(ch,i)===k?"selected":""}>${l}</option>`).join("")}</select>
       <small class="lbl">Narrator says</small><textarea id="scn_${i}" data-scenenar="${i}" aria-label="Narration for scene ${i+1}" placeholder="Narration (leave empty to use the on-screen line)">${esc(sc.narration||"")}</textarea>`:""}
-      ${set.style==="cinematic"?`<small class="lbl">On screen</small>`:""}<textarea id="sct_${i}" data-scenetxt="${i}" aria-label="On-screen line for scene ${i+1}">${esc(sc.onScreen)}</textarea>
+      ${set.style!=="classic"?`<small class="lbl">On screen</small>`:""}<textarea id="sct_${i}" data-scenetxt="${i}" aria-label="On-screen line for scene ${i+1}">${esc(sc.onScreen)}</textarea>
       <select id="scf_${i}" data-scenefx="${i}" aria-label="Sound effect for scene ${i+1}">${SFX.map(f=>`<option value="${f}" ${sc.sfx===f?"selected":""}>${f==="none"?"No effect":"Sound: "+f}</option>`).join("")}</select>
       <label class="btn sm">${ICON.plus} My picture<input type="file" accept="image/*" data-sceneup="${i}" hidden></label></div></div>`; }).join("")}</div></div>
   </div></section>`;

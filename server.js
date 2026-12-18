@@ -127,6 +127,6 @@ http.createServer((req, res) => {
   console.log(`Autopilot Social running on http://localhost:${PORT}`);
   if (!API_KEY) console.log("Note: ANTHROPIC_API_KEY not set — the app will use its built-in post templates.");
   if (cloud.configured()) console.log("Cloud autopilot: data syncs with your GitHub repo.");
-  console.log(voice.provider() ? `Story narration: ${voice.provider()} voices.` : "Note: story narration is off. Add ELEVENLABS_API_KEY, OPENAI_API_KEY or GOOGLE_TTS_API_KEY to turn it on (see README).");
+  voice.describe().then((m) => console.log(m)).catch(() => {});
   if (!youtube.configured()) console.log("Note: YouTube uploads are off. Set YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET to turn them on (see README).");
 });
