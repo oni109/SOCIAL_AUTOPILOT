@@ -9,7 +9,8 @@ A social media autopilot: it writes and schedules posts across 10 platforms, wri
 | `public/index.html` | The whole app in one file. Works on its own. |
 | `server.js` | Optional small server that turns on AI writing (Claude). No packages to install. |
 | `youtube.js` | Used by the server: uploads story videos to your YouTube channel. |
-| `voice.js` | Used by the server: the story narrator's voice (ElevenLabs, OpenAI or Google). |
+| `voice.js` | Used by the server: the story narrator's voice, offline (Piper or your computer's voices) or online (ElevenLabs, OpenAI or Google). |
+| `scripts/get-voice.js` | `npm run get-voice`: downloads Piper, a free offline narrator voice. |
 | `cloud.js` | Used by the server: keeps your data, encrypted, in your GitHub repo for the cloud autopilot. |
 | `scripts/cloud-run.js`, `.github/workflows/autopilot.yml` | The cloud autopilot: GitHub runs the app every hour, even when your computer is off. |
 | `package.json` | Lets hosts like Render or Railway start the server. |
@@ -44,7 +45,7 @@ Open **Story studio** to run story accounts on autopilot.
 2. **Parts are written ahead.** Each part follows the plan and a running "story so far", opens with a hook, includes an epic quotable line and ends on a cliffhanger. Autopilot keeps 1–5 parts written ahead.
 3. **Each platform gets its own format.**
    - **X and Threads:** a thread of 8–15 posts.
-   - **TikTok, Instagram Reels, YouTube Shorts and Snapchat:** a caption plus a vertical video. Open **Video** on a part to preview it with sound, then **Export video**. Every scene gets an AI picture, a genre soundtrack plays underneath and each beat gets a sound effect (impact, heartbeat, thunder, riser and more). You can change any line or sound, or drop in your own picture. See **Cinematic narrated videos** below.
+   - **TikTok, Instagram Reels, YouTube Shorts and Snapchat:** a caption plus a vertical video. Open **Video** on a part to preview it with sound, then **Export video**. Every scene gets an AI picture, a genre soundtrack plays underneath and each beat gets a sound effect (impact, heartbeat, thunder, riser and more). You can change any line or sound, or drop in your own picture. See **Cinematic and cartoon narrated videos** below.
    - **Facebook, Telegram and LinkedIn:** the full text, split into follow-ups when it's too long.
 4. **When a series ends,** a new one starts in the next genre of your rotation (you can turn this off).
 
@@ -69,7 +70,7 @@ In **Story studio → Story autopilot**, set **What the bot does** to **Create o
 
 Exporting a part marks it **Saved**. You can also click **Mark saved** on a part you posted as text. The bot writes new parts ahead of your saved ones. Posts already in the queue stay there but don't go out while Create only is on. Switch back to **Create and post on schedule** whenever you want the bot to post for you.
 
-## Cinematic narrated videos
+## Cinematic and cartoon narrated videos
 
 Under **Story autopilot**, **Video style** picks how story videos are built:
 
@@ -80,9 +81,38 @@ Under **Story autopilot**, **Video style** picks how story videos are built:
   4. **Follow card** for the next part.
 
   Each scene has a beat (Build-up, Twist, Cliffhanger), a **Narrator says** line and an **On screen** line you can edit.
+- **Cartoon** uses the same structure, drawn as a motion comic. Pick the look under **Cartoon look**: Cartoon, Anime, Comic book or 3D animated. Every scene's picture is drawn in that style, keeping the characters' looks the same from scene to scene.
+  - Each scene sits in a tilted comic panel over a soft, blurred copy of the picture. Panels bounce in, bob gently, shake on the twist, push in on the cliffhanger and pulse on a heartbeat.
+  - A character's quoted line (anything in quotation marks) pops up in a speech bubble.
+  - Comic sound words burst in to match the scene's sound: BOOM!, WHOOSH!, BA-DUM, KRA-KOOM!, DING! and BZZZT!.
+  - Rain falls on rain scenes, lightning flashes on thunder, and the screen pulses red on a heartbeat.
+
+  Changing the look draws new pictures; pictures you added yourself stay with the look you added them in.
 - **Classic** is the earlier style: the story line types onto the screen over music and effects.
 
-**Narrator voice.** With a voice service set on the server, a narrator reads the hook, recap and every scene, and captions light up word by word (TikTok style). Music and effects duck under the voice, and each scene lasts as long as its narration. Pick the voice under **Narrator**. Add one of these to `.env`, then restart the server:
+**Narrator voice.** A narrator reads the hook, recap and every scene, and captions light up word by word (TikTok style). Music and effects duck under the voice, and each scene lasts as long as its narration. Pick the voice under **Narrator**.
+
+**Free offline voices (no account, no key).** These run on your own computer, so nothing is sent anywhere and nothing is charged:
+
+- **Piper** sounds natural, close to the paid services. Install it once from the app's folder:
+  ```
+  npm run get-voice
+  ```
+  This downloads Piper (about 25 MB) and two voices (about 180 MB) into a `piper` folder, then tests them. Restart the server, and **Ryan** (male) and **Lessac** (female) appear under **Narrator**, marked *(offline)*. To add more voices, name them, for example `npm run get-voice -- en_GB-alan-medium en_US-amy-medium`. Some good storytellers:
+  - `en_US-ryan-high` (male)
+  - `en_US-lessac-high` (female)
+  - `en_US-joe-medium` (male)
+  - `en_US-amy-medium` (female)
+  - `en_GB-alan-medium` (British male)
+  - `en_GB-jenny_dioco-medium` (British female)
+  - `en_GB-northern_english_male-medium`
+
+  The full list, with samples, is on the Piper voices page (huggingface.co/rhasspy/piper-voices). Each voice lists its licence there.
+- **Your computer's own voices** work with no setup: the voices built into Windows, the macOS voices, or eSpeak on Linux (if it's installed). They sound more robotic than Piper.
+
+The cloud autopilot installs Piper by itself, so cloud-made videos get the offline narrator too.
+
+**Online voices** sound the most expressive and cost a little per part. Add one of these to `.env`, then restart the server:
 
 | Service | `.env` line | Notes |
 | --- | --- | --- |
@@ -90,9 +120,9 @@ Under **Story autopilot**, **Video style** picks how story videos are built:
 | OpenAI | `OPENAI_API_KEY=...` | Good voices at a low price. Uses `gpt-4o-mini-tts` with storyteller directions. |
 | Google Cloud | `GOOGLE_TTS_API_KEY=...` | Neural2 voices; turn on the Text-to-Speech API for the key's project. |
 
-If you set more than one, ElevenLabs is used first, then OpenAI, then Google. To choose, set `TTS_PROVIDER=elevenlabs`, `openai` or `google`. Optional: `OPENAI_TTS_MODEL` and `ELEVENLABS_MODEL` change the voice model.
+Online voices are listed first under **Narrator**, then the offline ones. If you set more than one online service, ElevenLabs is used first, then OpenAI, then Google. To choose, set `TTS_PROVIDER=elevenlabs`, `openai` or `google`. Optional: `OPENAI_TTS_MODEL` and `ELEVENLABS_MODEL` change the voice model.
 
-A part has about 8–10 short clips (a few hundred words in total), so narration costs a few cents per part or less. Check the service's pricing page. The server keeps recent clips in memory, so previewing and then exporting the same part doesn't pay twice. Without a voice service, cinematic videos still work: the lines appear as captions with no narrator. Narration runs only through your own server (Option B), not in the Claude preview page.
+A part has about 8–10 short clips (a few hundred words in total), so narration costs a few cents per part or less. Check the service's pricing page. The server keeps recent clips in memory, so previewing and then exporting the same part doesn't pay twice. With no voice at all, cinematic and cartoon videos still work: the lines appear on screen with no narrator. Narration runs only through your own server (Option B), not in the Claude preview page.
 
 When the app is hosted online, set `APP_KEY` (see the YouTube section) so strangers can't use your voice credits.
 

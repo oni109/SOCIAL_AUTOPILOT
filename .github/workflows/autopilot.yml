@@ -26,6 +26,14 @@ jobs:
           node-version: 20
       - name: Install the browser driver
         run: npm install --no-save --no-package-lock --no-audit --no-fund playwright@1
+      - name: Keep the offline voice between runs
+        uses: actions/cache@v4
+        with:
+          path: piper
+          key: piper-2023.11.14-2-${{ runner.os }}-ryan-high-lessac-medium
+      - name: Get the free offline voice (Piper)
+        run: npm run get-voice
+        continue-on-error: true # without it, videos use a voice service key if you set one, or no narrator
       - name: Run the autopilot
         run: node scripts/cloud-run.js
         env:

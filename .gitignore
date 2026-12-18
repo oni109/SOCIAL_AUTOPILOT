@@ -1,3 +1,4 @@
 .env
 .youtube-token.json
 node_modules/
+piper/
