@@ -1426,13 +1426,13 @@ ${ch.text.slice(0,16000)}
 Reply with only JSON:
 {"hook":"the opening line of the video, under 110 characters: the most shocking moment or question of this part, said so nobody can scroll away, without spoiling the twist",
 "recap":"${ch.n>1?"one sentence under 160 characters: what happened at the end of the last part, to catch viewers up":""}",
-"scenes":[{"onScreen":"dramatic on-screen line under 110 characters, taken from or faithful to the text","narration":"what the narrator says over this scene: 2 to 4 spoken sentences, 25 to 50 words, told like a gripping storyteller with real feeling: what the character sees, fears and hopes, plus a short line of dialogue in quotes when someone speaks","beat":"build|twist|cliff","image":"vivid description of an illustration of this moment: who, where, lighting, camera angle; use character names; no text or lettering in the picture","mood":"one of ${MOODS.join("|")}","sfx":"one of ${SFX.join("|")}"}],
+"scenes":[{"onScreen":"dramatic on-screen line under 110 characters, taken from or faithful to the text","narration":"what the narrator says over this scene: 2 to 4 spoken sentences, 25 to 50 words, written to be read aloud by a storyteller holding a live crowd: talk to the listener, flow on from the last scene, full sentences with clear punctuation (commas for breaths, question marks, exclamation marks), real feeling for what the character sees, fears and hopes, plus a short line of dialogue in quotes when someone speaks","beat":"build|twist|cliff","image":"vivid description of an illustration of this moment: who, where, lighting, camera angle; use character names; no text or lettering in the picture","mood":"one of ${MOODS.join("|")}","sfx":"one of ${SFX.join("|")}"}],
 "thread":["post 1","post 2"],
 "captionShort":"TikTok caption under 150 characters that teases and ends with a question",
 "captionLong":"Instagram and Facebook teaser under 600 characters",
 "hashtags":["#..."]}
 Rules: ${vlen().scenes} scenes that retell the part in order and end on the cliffhanger. Beats follow a cinematic shape: build-up scenes raise the tension, exactly one "twist" scene about two thirds in reveals the surprise, and the last scene is the "cliff". Narration across the scenes tells the whole part in about ${vlen().secs} seconds of speech, written to be heard, not read.
-Make it impossible to stop watching: open in the middle of the action; give every scene its own small surprise, question or emotional turn; let the viewer feel what the main character feels (fear, love, guilt, hope); use short punchy sentences in tense moments and slower, softer ones in sad or eerie moments; use "…" for dramatic pauses; keep the "mood" of each scene true to its emotion, because the narrator's voice follows it. Thread: 8 to 15 posts, each under 270 characters. Post 1 is a hook with the title, "Part ${ch.n}" and 🧵. Tell the part's full story in vivid, punchy lines with the best dialogue. The final post is the cliffhanger plus "${ch.n<s.total?`Part ${ch.n+1} tomorrow`:"The End"}". 4 to 6 hashtags.`;
+Make it impossible to stop watching: open in the middle of the action; give every scene its own small surprise, question or emotional turn; let the viewer feel what the main character feels (fear, love, guilt, hope); use short punchy sentences in tense moments and slower, softer ones in sad or eerie moments; write the narration for the ear, like a great storyteller talking to a crowd: vary short and long sentences, link scenes with "And then", "But", "Now", ask the listener questions now and then, put commas where a speaker would breathe, use "…" only for a real dramatic pause, and never use lists, brackets or stage directions; keep the "mood" of each scene true to its emotion, because the narrator's voice follows it. Thread: 8 to 15 posts, each under 270 characters. Post 1 is a hook with the title, "Part ${ch.n}" and 🧵. Tell the part's full story in vivid, punchy lines with the best dialogue. The final post is the cliffhanger plus "${ch.n<s.total?`Part ${ch.n+1} tomorrow`:"The End"}". 4 to 6 hashtags.`;
 }
 
 /* ---- normalising AI output ---- */
@@ -1705,14 +1705,19 @@ async function loadChapterImages(s,ch,onProgress){
 }
 
 /* ---- cinematic storytelling: hook, title, previously, build-up, twist, cliffhanger, follow card ---- */
-const NARR_LEAD=.2; // the narrator starts this long after a segment begins
+const NARR_LEAD=.08; // the narrator starts this long after a segment begins
+// The breath after each narrated line: short so the story flows, longer only where a reveal should land
+const NARR_GAP={hook:.3,recap:.2,build:.18,twist:.5,cliff:.6,end:.25};
 function cineBeat(ch,i){ const sc=ch.scenes[i]; if(sc&&BEATS[sc.beat]) return sc.beat; const n=ch.scenes.length;
   if(i===n-1) return "cliff"; if(n>=4&&!ch.scenes.some(x=>x.beat==="twist")&&i===Math.round((n-1)*.62)) return "twist"; return "build"; }
 function cineHook(s,ch){ if(ch.hook) return ch.hook; const tw=ch.scenes.findIndex((_,i)=>cineBeat(ch,i)==="twist");
   return clip(ch.epicLine||(ch.scenes[tw]||ch.scenes[0]||{}).onScreen||s.hook||s.title,120); }
 function cineRecap(s,ch){ if(ch.n<=1) return ""; if(ch.recap) return ch.recap;
   const prev=s.chapters.find(c=>c.n===ch.n-1), last=prev&&prev.scenes[prev.scenes.length-1]; return last?clip(last.narration||last.onScreen,160):""; }
-const narrText=sc=>clip(sc.narration||sc.onScreen,320);
+// Whole sentences only, so the narrator never stops mid-thought
+const narrText=sc=>{ const t=String(sc.narration||sc.onScreen||"").replace(/\s+/g," ").trim(); if(t.length<=560) return t;
+  const cut=t.slice(0,560), end=Math.max(cut.lastIndexOf(". "),cut.lastIndexOf("! "),cut.lastIndexOf("? "),cut.lastIndexOf(".\u201d"),cut.lastIndexOf("…"));
+  return end>200?cut.slice(0,end+1).trim():clip(t,560); };
 const endLine=(s,ch)=>ch.n<s.total?`Part ${ch.n+1} drops tomorrow. Follow so you don't miss it.`:"The end. Follow for the next story.";
 
 // Narration comes from the server's /api/voice route (ElevenLabs, OpenAI or Google voices)
@@ -1731,8 +1736,14 @@ function voiceId(){ const v=tmp.voice, set=S.stories.settings;
 function voiceClip(text,voice,feel){ feel=feel||{}; const key=voice+"|"+(feel.mood||"")+"|"+(feel.beat||"")+"|"+text; if(tmp.voiceCache[key]) return tmp.voiceCache[key];
   const p=(async()=>{ const r=await ytFetch("api/voice",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,voice,mood:feel.mood||"",beat:feel.beat||""})});
     if(!r.ok){ const d=await ytJson(r); throw new Error(d.error||"Narration failed."); }
-    const ab=await r.arrayBuffer(); return await new OfflineAudioContext(1,44100,44100).decodeAudioData(ab); })();
+    const ab=await r.arrayBuffer(); return trimSilence(await new OfflineAudioContext(1,44100,44100).decodeAudioData(ab)); })();
   tmp.voiceCache[key]=p; p.catch(()=>{ delete tmp.voiceCache[key]; }); return p; }
+// Voices pad each clip with silence; cut it so one line flows into the next
+function trimSilence(b){ try{ const d=b.getChannelData(0), sr=b.sampleRate, th=.012; let a=0, e=d.length-1;
+  while(a<e&&Math.abs(d[a])<th) a++; while(e>a&&Math.abs(d[e])<th) e--;
+  a=Math.max(0,a-Math.round(sr*.03)); e=Math.min(d.length,e+Math.round(sr*.12)); if(e-a<sr*.3||e-a>d.length-sr*.05) return b;
+  const out=new AudioBuffer({length:e-a,numberOfChannels:b.numberOfChannels,sampleRate:sr});
+  for(let c=0;c<b.numberOfChannels;c++) out.copyToChannel(b.getChannelData(c).subarray(a,e),c); return out; }catch(e){ return b; } }
 // Word timings spread over the clip by word length, with pauses at punctuation
 function wordTimes(text,dur){ const words=String(text).split(/\s+/).filter(Boolean); if(!words.length) return [];
   const wt=words.map(w=>w.replace(/[^\p{L}\p{N}]/gu,"").length+2+(/[.!?…]["”’)]?$/.test(w)?6:/[,;:—–]["”’)]?$/.test(w)?3:0));
@@ -1755,14 +1766,15 @@ function videoPlan(s,ch,nar){
   const segs=[];
   if(S.stories.settings.style!=="classic"){
     const guess=nar===undefined&&!!voiceId();
-    const add=(seg,min,silent)=>{ const v=nar&&seg.key?nar[seg.key]:null; seg.voice=v||null;
-      seg.dur=v?Math.max(min,v.dur+NARR_LEAD+.4):guess&&seg.text?Math.max(min,wordCount(seg.text)/2.6+.6):silent; segs.push(seg); };
+    const voiced=!!nar||guess;
+    const add=(seg,min,silent)=>{ const v=nar&&seg.key?nar[seg.key]:null; seg.voice=v||null; const gap=NARR_GAP[seg.beat||seg.kind]||.2;
+      seg.dur=v?Math.max(min,v.dur+NARR_LEAD+gap):guess&&seg.text?Math.max(min,wordCount(seg.text)/2.8+gap):silent; segs.push(seg); };
     const hook=cineHook(s,ch), rc=cineRecap(s,ch);
     add({kind:"hook",key:"hook",text:hook},2.6,Math.max(2.8,Math.min(4.5,1.6+hook.length/30)));
-    segs.push({kind:"title",dur:2.2});
+    segs.push({kind:"title",dur:voiced?1.5:2.2});
     if(rc) add({kind:"recap",key:"recap",text:rc},2.8,4);
-    ch.scenes.forEach((sc,i)=>add({kind:"scene",key:"s"+i,i,sc,beat:cineBeat(ch,i),text:narrText(sc)},3,Math.max(3.6,Math.min(8.5,2.4+sc.onScreen.length/12))));
-    add({kind:"end",key:"end",text:endLine(s,ch)},4,4);
+    ch.scenes.forEach((sc,i)=>add({kind:"scene",key:"s"+i,i,sc,beat:cineBeat(ch,i),text:narrText(sc)},voiced?2.2:3,Math.max(3.6,Math.min(8.5,2.4+sc.onScreen.length/12))));
+    add({kind:"end",key:"end",text:endLine(s,ch)},voiced?3:4,4);
   } else {
     segs.push({kind:"title",dur:3.2});
     ch.scenes.forEach((sc,i)=>segs.push({kind:"scene",i,sc,dur:Math.max(3.6,Math.min(8.5,2.4+sc.onScreen.length/12))}));
@@ -1770,7 +1782,9 @@ function videoPlan(s,ch,nar){
   }
   // Every part runs at least a minute: short parts hold each scene a little longer
   const sum=segs.reduce((a,g)=>a+g.dur,0), sc=segs.filter(g=>g.kind==="scene");
-  if(sum<MIN_VIDEO&&sc.length){ const add=(MIN_VIDEO-sum)/sc.length; sc.forEach(g=>{ g.dur+=add; }); }
+  // With a narrator the extra time goes on the closing card, never as silence between spoken lines
+  const narrated=segs.some(g=>g.voice)||(nar===undefined&&!!voiceId()&&S.stories.settings.style!=="classic");
+  if(sum<MIN_VIDEO&&sc.length){ if(narrated) segs[segs.length-1].dur+=MIN_VIDEO-sum; else { const add=(MIN_VIDEO-sum)/sc.length; sc.forEach(g=>{ g.dur+=add; }); } }
   let t=0; segs.forEach(g=>{ g.t0=t; t+=g.dur; });
   return {segs,total:t};
 }
