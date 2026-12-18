@@ -126,7 +126,7 @@ async function askGemini(prompt, maxTokens) {
 
 // Fetches a story picture on the server so the browser can draw it into videos without CORS problems.
 // The free picture service allows about one picture every 45 seconds, so requests wait their turn,
-// a "too soon" answer is retried after the wait it asks for, and recent pictures are kept in memory.
+// a "too soon" or "busy" answer is retried after the wait it asks for, and recent pictures are kept in memory.
 const pictures = new Map();
 let pictureQueue = Promise.resolve();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -136,8 +136,8 @@ async function fetchPicture(target) {
     const type = r.headers.get("content-type") || "";
     if (r.ok && type.startsWith("image/")) return { type, buf: Buffer.from(await r.arrayBuffer()) };
     const text = await r.text().catch(() => "");
-    if (r.status !== 402 && r.status !== 429) { console.error("Image API error", r.status, text.slice(0, 200)); return null; }
-    const wait = Number(r.headers.get("retry-after")) || Number((text.match(/retry after (\d+)\s*s/i) || [])[1]) || 45;
+    if (![402, 429, 503].includes(r.status)) { console.error("Image API error", r.status, text.slice(0, 200)); return null; }
+    const wait = Number(r.headers.get("retry-after")) || Number((text.match(/retry after (\d+)\s*s/i) || [])[1]) || (r.status === 503 ? 15 : 45);
     console.log(`Picture service is pacing requests: waiting ${wait}s`);
     await sleep(Math.min(wait, 60) * 1000 + 1500);
   }
