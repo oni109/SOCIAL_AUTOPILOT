@@ -27,13 +27,15 @@ The app runs fully in the browser. Without the server it writes posts from built
 
 ## Option B — Full version with AI writing
 
-Needs Node.js 18 or newer and an Anthropic API key (console.anthropic.com).
+Needs Node.js 18 or newer and one AI key:
+- **Free:** a Google Gemini key. Go to aistudio.google.com, sign in with your Google account and click **Get API key**. No card needed, and the free allowance covers daily posts and stories.
+- **Paid:** an Anthropic (Claude) key from console.anthropic.com. If both keys are set, Claude is used.
 
-1. Copy `.env.example` to `.env` and paste your key after `ANTHROPIC_API_KEY=`.
+1. Copy `.env.example` to `.env` and paste your key after `GEMINI_API_KEY=` (or `ANTHROPIC_API_KEY=`).
 2. Run `npm start`
 3. Open http://localhost:3000
 
-**Deploy on Render or Railway:** create a new Web Service from this folder (or a GitHub repo of it), set the start command to `npm start`, and add `ANTHROPIC_API_KEY` as an environment variable. The app will use AI for posts, rewrites, style analysis, growth ideas and clip captions.
+**Deploy on Render or Railway:** create a new Web Service from this folder (or a GitHub repo of it), set the start command to `npm start`, and add `GEMINI_API_KEY` (free) or `ANTHROPIC_API_KEY` as an environment variable. The app will use AI for posts, rewrites, style analysis, growth ideas and clip captions.
 
 Keep your API key on the server only. Never put it in `index.html`.
 
@@ -190,12 +192,12 @@ Your queue, stories and settings are kept in one encrypted file on a branch of y
    | Secret | Value |
    | --- | --- |
    | `CLOUD_SECRET` | your data password from step 1 |
-   | `ANTHROPIC_API_KEY` | your Claude key, for AI writing |
+   | `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` | your free Gemini key or your Claude key, for AI writing |
    | `ELEVENLABS_API_KEY` (or `OPENAI_API_KEY` / `GOOGLE_TTS_API_KEY`) | for the narrator (optional) |
    | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | the same as in your `.env` |
    | `YOUTUBE_TOKEN` | the whole contents of `.youtube-token.json` from step 2 |
 
-   Optional: `CLAUDE_MODEL`, `TTS_PROVIDER`, `IMAGE_API_URL`, `IMAGE_API_TOKEN`. GitHub never shows secrets again after you save them, and they never appear in the logs.
+   Optional: `CLAUDE_MODEL`, `GEMINI_MODEL`, `TTS_PROVIDER`, `IMAGE_API_URL`, `IMAGE_API_TOKEN`. GitHub never shows secrets again after you save them, and they never appear in the logs.
 5. **Give your own server access to the cloud copy.** Make a GitHub token: **your profile picture → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**. Under **Repository access**, choose **Only select repositories** and pick this repo. Under **Permissions → Repository permissions**, set **Contents** to **Read and write**. Then add these to your `.env` (or to your host's environment variables), and restart the server:
    ```
    CLOUD_SECRET=the same data password
