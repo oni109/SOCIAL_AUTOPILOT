@@ -15,6 +15,7 @@ try {
 } catch (_) {}
 
 const youtube = require("./youtube"); // after .env is read, so it sees the YouTube settings
+const voice = require("./voice"); // story narration
 
 const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.ANTHROPIC_API_KEY || "";
@@ -111,6 +112,7 @@ http.createServer((req, res) => {
   if (url.pathname === "/api/ai" && req.method === "POST") return handleAi(req, res);
   if (url.pathname === "/api/image" && req.method === "GET") return handleImage(req, res, url);
   if (youtube.route(req, res, url)) return;
+  if (voice.route(req, res, url)) return;
   if (url.pathname === "/health") { res.writeHead(200); return res.end("ok"); }
 
   let file = path.normalize(path.join(PUBLIC, decodeURIComponent(url.pathname)));
@@ -122,5 +124,6 @@ http.createServer((req, res) => {
 }).listen(PORT, () => {
   console.log(`Autopilot Social running on http://localhost:${PORT}`);
   if (!API_KEY) console.log("Note: ANTHROPIC_API_KEY not set — the app will use its built-in post templates.");
+  console.log(voice.provider() ? `Story narration: ${voice.provider()} voices.` : "Note: story narration is off. Add ELEVENLABS_API_KEY, OPENAI_API_KEY or GOOGLE_TTS_API_KEY to turn it on (see README).");
   if (!youtube.configured()) console.log("Note: YouTube uploads are off. Set YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET to turn them on (see README).");
 });

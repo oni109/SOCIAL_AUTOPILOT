@@ -165,6 +165,7 @@ dialog .dlg{padding:18px;display:flex;flex-direction:column;gap:12px}
 .scene .thumb{height:150px;background-size:cover;background-position:center;position:relative}
 .scene .thumb b{position:absolute;left:6px;top:6px;font:600 11px var(--mono);background:rgba(0,0,0,.65);color:#fff;padding:1px 7px;border-radius:5px}
 .scene .cap{padding:8px;display:flex;flex-direction:column;gap:6px}
+.scene .cap .lbl{font-size:11px;font-weight:600;color:var(--muted);margin-bottom:-3px}
 .scene textarea{min-height:64px;font-size:12.5px;padding:6px 8px}
 .scene select{padding:4px 6px;font-size:12.5px}
 .reader{max-height:62vh;overflow:auto;white-space:pre-wrap;font-size:15.5px;line-height:1.75;padding-right:6px}
@@ -267,10 +268,22 @@ const LENGTHS = {short:{label:"Short (~600 words)",words:600},long:{label:"Long 
 const RATINGS = {general:"General: fine for everyone",teen:"Teen: scary and intense, no gore",mature:"Mature: dark themes and violence, nothing sexually explicit"};
 const LANGS = ["English","English with light Nigerian slang","Nigerian Pidgin","Yoruba and English","Igbo and English","Hausa and English","French"];
 const VIDEO_PLATS = ["tiktok","youtube","instagram","snapchat"];
+const BEATS = {build:"Build-up",twist:"Twist",cliff:"Cliffhanger"}; // cinematic video beats
+// Narration for the example story (Danfo 13, Part 1)
+const EX_HOOK = "She took the last seat on a bus that only runs at 3:13 a.m. Big mistake.";
+const EX_CINE = [
+  {beat:"build",narration:"At three thirteen in the morning, Third Mainland Bridge belongs to nobody. Kemi walked it alone, her phone on two percent."},
+  {beat:"build",narration:"Then a text from her little brother. Sis, abeg come. Something is following me. Twelve calls. Straight to voicemail."},
+  {beat:"build",narration:"Halfway across, she heard it. A danfo horn. An old yellow bus rolled out of the mist, number thirteen on the glass, and its engine made no sound at all."},
+  {beat:"build",narration:"The conductor leaned out. Last bus, aunty. Enter. The lamp above him was on, but the light refused to touch his face."},
+  {beat:"build",narration:"Twelve passengers sat facing forward. A bride in a soaked veil. A man in a dripping agbada. None of them blinked. Kemi took the last seat. Seat thirteen."},
+  {beat:"twist",narration:"She asked the woman beside her where the bus was going. The woman turned, lagoon water spilling from her blue lips. Where you were going anyway, my dear. Just faster."},
+  {beat:"cliff",narration:"One new message from Tunde. Don't get on the bus. Kemi looked up at the mirror, and the conductor finally had a face. Her brother's."}
+];
 
 function exampleSeries(){
   const t = Date.now();
-  return {
+  const s = {
     id:"ser_example", example:true, engine:"example", status:"paused", createdAt:t,
     title:"Danfo 13", genre:"horror", setting:"Lagos, Nigeria", premise:"", total:12, length:"short", rating:"teen", language:"English",
     platforms:["x","tiktok"], times:["19:00"], perDay:1, scheduled:0,
@@ -329,6 +342,8 @@ function exampleSeries(){
       ]
     }]
   };
+  const c=s.chapters[0]; c.hook=EX_HOOK; c.scenes.forEach((sc,i)=>Object.assign(sc,EX_CINE[i]));
+  return s;
 }
 function migrate(){
   if(!S.youtube) S.youtube={auto:true, privacy:"public", synthetic:true, kids:false};
@@ -336,6 +351,10 @@ function migrate(){
     settings:{autoNew:true, rotate:["thriller","romance","fantasy","horror","mystery","scifi","folklore","drama"], rotIdx:0, ahead:1, images:"ai", exclusive:false},
     series:[exampleSeries()]
   };
+  const ss=S.stories.settings; if(!ss.style) ss.style="cinematic"; if(ss.voice==null) ss.voice="auto";
+  // give the example story saved before this update its narration
+  const ex=S.stories.series.find(x=>x.id==="ser_example"), c1=ex&&ex.chapters.find(c=>c.n===1);
+  if(c1&&c1.engine==="example"&&!c1.hook&&c1.scenes.length===EX_CINE.length){ c1.hook=EX_HOOK; c1.scenes.forEach((sc,i)=>{ if(!sc.narration) Object.assign(sc,EX_CINE[i]); }); }
 }
 
 /* ---------------- state ---------------- */
@@ -1227,12 +1246,14 @@ PART TEXT
 ${ch.text.slice(0,16000)}
 
 Reply with only JSON:
-{"scenes":[{"onScreen":"dramatic on-screen line under 110 characters, taken from or faithful to the text","image":"vivid description of an illustration of this moment: who, where, lighting, camera angle; use character names; no text or lettering in the picture","mood":"one of ${MOODS.join("|")}","sfx":"one of ${SFX.join("|")}"}],
+{"hook":"the opening line of the video, under 110 characters: the most shocking moment or question of this part, said so nobody can scroll away, without spoiling the twist",
+"recap":"${ch.n>1?"one sentence under 160 characters: what happened at the end of the last part, to catch viewers up":""}",
+"scenes":[{"onScreen":"dramatic on-screen line under 110 characters, taken from or faithful to the text","narration":"what the narrator says over this scene: 1 to 3 vivid spoken sentences, 15 to 40 words, present the story like a gripping storyteller","beat":"build|twist|cliff","image":"vivid description of an illustration of this moment: who, where, lighting, camera angle; use character names; no text or lettering in the picture","mood":"one of ${MOODS.join("|")}","sfx":"one of ${SFX.join("|")}"}],
 "thread":["post 1","post 2"],
 "captionShort":"TikTok caption under 150 characters that teases and ends with a question",
 "captionLong":"Instagram and Facebook teaser under 600 characters",
 "hashtags":["#..."]}
-Rules: 6 to 9 scenes that retell the part in order and end on the cliffhanger. Thread: 8 to 15 posts, each under 270 characters. Post 1 is a hook with the title, "Part ${ch.n}" and 🧵. Tell the part's full story in vivid, punchy lines with the best dialogue. The final post is the cliffhanger plus "${ch.n<s.total?`Part ${ch.n+1} tomorrow`:"The End"}". 4 to 6 hashtags.`;
+Rules: 6 to 9 scenes that retell the part in order and end on the cliffhanger. Beats follow a cinematic shape: build-up scenes raise the tension, exactly one "twist" scene about two thirds in reveals the surprise, and the last scene is the "cliff". Narration across the scenes tells the whole part in about 45 to 75 seconds of speech, written to be heard, not read. Thread: 8 to 15 posts, each under 270 characters. Post 1 is a hook with the title, "Part ${ch.n}" and 🧵. Tell the part's full story in vivid, punchy lines with the best dialogue. The final post is the cliffhanger plus "${ch.n<s.total?`Part ${ch.n+1} tomorrow`:"The End"}". 4 to 6 hashtags.`;
 }
 
 /* ---- normalising AI output ---- */
@@ -1260,11 +1281,12 @@ function autoThread(s,ch){
 }
 function adaptChapter(s,ch,r){
   r=r&&typeof r==="object"?r:{};
-  let scenes=(Array.isArray(r.scenes)?r.scenes:[]).filter(x=>x&&x.onScreen).slice(0,10).map(x=>({onScreen:clip(x.onScreen,130),image:String(x.image||x.onScreen),mood:MOODS.includes(x.mood)?x.mood:"tense",sfx:SFX.includes(x.sfx)?x.sfx:"none"}));
+  let scenes=(Array.isArray(r.scenes)?r.scenes:[]).filter(x=>x&&x.onScreen).slice(0,10).map(x=>({onScreen:clip(x.onScreen,130),narration:clip(x.narration||"",320),beat:BEATS[x.beat]?x.beat:"",image:String(x.image||x.onScreen),mood:MOODS.includes(x.mood)?x.mood:"tense",sfx:SFX.includes(x.sfx)?x.sfx:"none"}));
   if(scenes.length<3) scenes=autoScenes(s,ch);
   let thread=(Array.isArray(r.thread)?r.thread:[]).map(x=>clip(String(x),280)).filter(Boolean);
   if(thread.length<3) thread=autoThread(s,ch);
   ch.scenes=scenes; ch.thread=thread;
+  ch.hook=clip(r.hook||"",140); ch.recap=ch.n>1?clip(r.recap||"",200):"";
   ch.captionShort=clip(r.captionShort||ch.cliffhanger||s.hook,150);
   ch.captionLong=clip(r.captionLong||`${s.logline}\n\n${ch.cliffhanger}`,600);
   if(Array.isArray(r.hashtags)&&r.hashtags.length) ch.hashtags=r.hashtags.map(x=>"#"+String(x).replace(/^#/,"").replace(/\s+/g,"")).slice(0,6);
@@ -1484,14 +1506,94 @@ async function loadChapterImages(s,ch,onProgress){
   return out;
 }
 
+/* ---- cinematic storytelling: hook, title, previously, build-up, twist, cliffhanger, follow card ---- */
+const NARR_LEAD=.2; // the narrator starts this long after a segment begins
+function cineBeat(ch,i){ const sc=ch.scenes[i]; if(sc&&BEATS[sc.beat]) return sc.beat; const n=ch.scenes.length;
+  if(i===n-1) return "cliff"; if(n>=4&&!ch.scenes.some(x=>x.beat==="twist")&&i===Math.round((n-1)*.62)) return "twist"; return "build"; }
+function cineHook(s,ch){ if(ch.hook) return ch.hook; const tw=ch.scenes.findIndex((_,i)=>cineBeat(ch,i)==="twist");
+  return clip(ch.epicLine||(ch.scenes[tw]||ch.scenes[0]||{}).onScreen||s.hook||s.title,120); }
+function cineRecap(s,ch){ if(ch.n<=1) return ""; if(ch.recap) return ch.recap;
+  const prev=s.chapters.find(c=>c.n===ch.n-1), last=prev&&prev.scenes[prev.scenes.length-1]; return last?clip(last.narration||last.onScreen,160):""; }
+const narrText=sc=>clip(sc.narration||sc.onScreen,320);
+const endLine=(s,ch)=>ch.n<s.total?`Part ${ch.n+1} drops tomorrow. Follow so you don't miss it.`:"The end. Follow for the next story.";
+
+// Narration comes from the server's /api/voice route (ElevenLabs, OpenAI or Google voices)
+tmp.voiceCache={};
+async function voiceRefresh(){
+  if(window.claude){ tmp.voice={available:false}; return; }
+  try{ const r=await ytFetch("api/voice/status",{cache:"no-store"}); const ct=r.headers.get("content-type")||"";
+    tmp.voice=r.ok&&ct.includes("json")?await r.json():{available:false}; }
+  catch(e){ tmp.voice={available:false}; }
+  if(view==="stories") render();
+}
+function voiceId(){ const v=tmp.voice, set=S.stories.settings;
+  if(!v||!v.available||set.voice==="off"||set.style!=="cinematic") return "";
+  const ids=(v.voices||[]).map(x=>x.id); return ids.includes(set.voice)?set.voice:(v.default||ids[0]||""); }
+function voiceClip(text,voice){ const key=voice+"|"+text; if(tmp.voiceCache[key]) return tmp.voiceCache[key];
+  const p=(async()=>{ const r=await ytFetch("api/voice",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,voice})});
+    if(!r.ok){ const d=await ytJson(r); throw new Error(d.error||"Narration failed."); }
+    const ab=await r.arrayBuffer(); return await new OfflineAudioContext(1,44100,44100).decodeAudioData(ab); })();
+  tmp.voiceCache[key]=p; p.catch(()=>{ delete tmp.voiceCache[key]; }); return p; }
+// Word timings spread over the clip by word length, with pauses at punctuation
+function wordTimes(text,dur){ const words=String(text).split(/\s+/).filter(Boolean); if(!words.length) return [];
+  const wt=words.map(w=>w.replace(/[^\p{L}\p{N}]/gu,"").length+2+(/[.!?…]["”’)]?$/.test(w)?6:/[,;:—–]["”’)]?$/.test(w)?3:0));
+  const total=wt.reduce((a,b)=>a+b,0), span=Math.max(.3,dur-.15); let t=.05;
+  return words.map((w,i)=>{ const d=span*wt[i]/total, o={w,t0:t,t1:t+d}; t+=d; return o; }); }
+async function loadNarration(s,ch,onProgress){
+  const voice=voiceId(); if(!voice) return null;
+  const items=[["hook",cineHook(s,ch)],["recap",cineRecap(s,ch)],...ch.scenes.map((sc,i)=>["s"+i,narrText(sc)]),["end",endLine(s,ch)]].filter(x=>x[1]);
+  const out={fails:0}; let done=0, next=0;
+  const worker=async()=>{ while(next<items.length){ const [k,t]=items[next++];
+    try{ const buf=await voiceClip(t,voice); out[k]={buf,dur:buf.duration,words:wordTimes(t,buf.duration)}; }
+    catch(e){ out.fails++; tmp.voiceErr=e.message; }
+    done++; onProgress&&onProgress(done,items.length); } };
+  await Promise.all([worker(),worker(),worker(),worker()]);
+  return out; }
+
 /* ---- drawing ---- */
-function videoPlan(s,ch){
-  const segs=[{kind:"title",dur:3.2}];
-  ch.scenes.forEach((sc,i)=>segs.push({kind:"scene",i,sc,dur:Math.max(3.6,Math.min(8.5,2.4+sc.onScreen.length/12))}));
-  segs.push({kind:"end",dur:4});
+// nar: narration clips from loadNarration, null for none, or left out to estimate timing for display
+function videoPlan(s,ch,nar){
+  const segs=[];
+  if(S.stories.settings.style==="cinematic"){
+    const guess=nar===undefined&&!!voiceId();
+    const add=(seg,min,silent)=>{ const v=nar&&seg.key?nar[seg.key]:null; seg.voice=v||null;
+      seg.dur=v?Math.max(min,v.dur+NARR_LEAD+.4):guess&&seg.text?Math.max(min,wordCount(seg.text)/2.6+.6):silent; segs.push(seg); };
+    const hook=cineHook(s,ch), rc=cineRecap(s,ch);
+    add({kind:"hook",key:"hook",text:hook},2.6,Math.max(2.8,Math.min(4.5,1.6+hook.length/30)));
+    segs.push({kind:"title",dur:2.2});
+    if(rc) add({kind:"recap",key:"recap",text:rc},2.8,4);
+    ch.scenes.forEach((sc,i)=>add({kind:"scene",key:"s"+i,i,sc,beat:cineBeat(ch,i),text:narrText(sc)},3,Math.max(3.6,Math.min(8.5,2.4+sc.onScreen.length/12))));
+    add({kind:"end",key:"end",text:endLine(s,ch)},4,4);
+  } else {
+    segs.push({kind:"title",dur:3.2});
+    ch.scenes.forEach((sc,i)=>segs.push({kind:"scene",i,sc,dur:Math.max(3.6,Math.min(8.5,2.4+sc.onScreen.length/12))}));
+    segs.push({kind:"end",dur:4});
+  }
   let t=0; segs.forEach(g=>{ g.t0=t; t+=g.dur; });
   return {segs,total:t};
 }
+// TikTok-style captions: a few words at a time, the spoken word lit in the accent colour
+function captionGroups(ws){ const gs=[]; let cur=[], len=0;
+  ws.forEach((w,i)=>{ cur.push(i); len+=w.w.length+1; if(cur.length>=5||len>24||(/[.!?…,;:]["”’)]?$/.test(w.w)&&cur.length>=2)){ gs.push(cur); cur=[]; len=0; } });
+  if(cur.length) gs.push(cur); return gs; }
+function drawCaptions(ctx,v,local,y,acc){
+  const ws=v.words; if(!ws.length) return; const lt=local-NARR_LEAD;
+  if(!v.groups) v.groups=captionGroups(ws);
+  let cur=lt<0?0:ws.findIndex(w=>lt<w.t1); if(cur<0) cur=ws.length-1;
+  const grp=v.groups.find(g=>g.includes(cur))||v.groups[0];
+  ctx.save(); const size=64; ctx.font=`800 ${size}px ${FONT_D}`; ctx.textBaseline="middle"; ctx.textAlign="center"; ctx.lineJoin="round";
+  const sp=ctx.measureText(" ").width, maxW=VW-100, lines=[[]]; let lw=0;
+  grp.forEach(i=>{ const wd=ctx.measureText(ws[i].w).width; if(lw&&lw+sp+wd>maxW){ lines.push([]); lw=0; } lines[lines.length-1].push({i,wd}); lw+=(lw?sp:0)+wd; });
+  const lh=size*1.18; let yy=y-(lines.length-1)*lh/2;
+  lines.forEach(line=>{ const tot=line.reduce((a,x)=>a+x.wd,0)+sp*(line.length-1); let x=(VW-tot)/2;
+    line.forEach(({i,wd})=>{ const on=lt>=0&&i===cur;
+      ctx.save(); ctx.translate(x+wd/2,yy); if(on) ctx.scale(1.1,1.1);
+      ctx.lineWidth=11; ctx.strokeStyle="rgba(0,0,0,.92)"; ctx.strokeText(ws[i].w,0,0);
+      ctx.fillStyle=on?acc:"#fff"; ctx.fillText(ws[i].w,0,0); ctx.restore(); x+=wd+sp; });
+    yy+=lh; });
+  ctx.restore();
+}
+function flash(ctx,local,len,color){ if(local<len){ ctx.fillStyle=color||"#fff"; ctx.globalAlpha=Math.max(0,.85*(1-local/len)); ctx.fillRect(0,0,VW,VH); ctx.globalAlpha=1; } }
 function wrapLines(ctx,text,maxW){
   const out=[]; String(text).split("\n").forEach(par=>{ let line=""; par.split(/\s+/).filter(Boolean).forEach(w=>{ const tst=line?line+" "+w:w; if(ctx.measureText(tst).width>maxW&&line){ out.push(line); line=w; } else line=tst; }); out.push(line); });
   return out;
@@ -1536,9 +1638,20 @@ function shade(ctx,top,bottom){
 }
 function drawSeg(ctx,s,ch,seg,local,imgs,t){
   const g=G(s.genre), acc=g.pal[2], p=Math.min(1,local/seg.dur);
-  const img=seg.kind==="title"?imgs[0]:seg.kind==="end"?imgs[imgs.length-1]:imgs[seg.i];
-  drawBg(ctx,img,g,hash(s.id+seg.kind+(seg.i||0)),p); drawFx(ctx,g,t);
-  if(seg.kind==="title"){
+  const twistI=Math.max(0,ch.scenes.findIndex((_,i)=>cineBeat(ch,i)==="twist"));
+  const img=seg.kind==="title"||seg.kind==="recap"?imgs[0]:seg.kind==="end"?imgs[imgs.length-1]:seg.kind==="hook"?imgs[twistI]:imgs[seg.i];
+  ctx.save();
+  if(seg.kind==="hook"){ const z=1+.2*Math.max(0,1-local/.45); ctx.translate(VW/2,VH/2); ctx.scale(z,z); ctx.translate(-VW/2,-VH/2); } // punch-in
+  if(seg.beat==="twist"&&local<.7){ const a=16*(1-local/.7); ctx.translate((Math.random()-.5)*a,(Math.random()-.5)*a); } // shake
+  drawBg(ctx,img,g,hash(s.id+seg.kind+(seg.i||0)),seg.beat==="cliff"?Math.min(1,p*1.7):p); drawFx(ctx,g,t);
+  ctx.restore();
+  const typed=(txt,y,size,o)=>textBlock(ctx,txt,{y,size,shown:Math.floor(txt.length*Math.min(1,local/Math.max(1,seg.dur*.45))),maxW:VW-110,...(o||{})});
+  if(seg.kind==="hook"){
+    shade(ctx,.6,.85); ctx.fillStyle="rgba(0,0,0,.3)"; ctx.fillRect(0,0,VW,VH);
+    textBlock(ctx,`${s.title} · ${ch.n===s.total?"Finale":"Part "+ch.n}`,{y:110,size:28,weight:600,font:FONT_M,color:acc,spacing:3,blur:0});
+    if(seg.voice) drawCaptions(ctx,seg.voice,local,VH*.5,acc); else typed(seg.text,VH*.5,58);
+    flash(ctx,local,.3,"#fff");
+  } else if(seg.kind==="title"){
     ctx.fillStyle="rgba(0,0,0,.5)"; ctx.fillRect(0,0,VW,VH);
     const a=Math.min(1,local/.6); ctx.globalAlpha=a;
     textBlock(ctx,g.name.toUpperCase(),{y:400,size:28,weight:600,font:FONT_M,color:acc,spacing:6,blur:0});
@@ -1546,6 +1659,10 @@ function drawSeg(ctx,s,ch,seg,local,imgs,t){
     textBlock(ctx,ch.n===s.total?"FINALE":`PART ${ch.n}`,{y:700,size:46,weight:600,font:FONT_M,color:acc,spacing:4});
     textBlock(ctx,ch.title,{y:790,size:38,weight:500,font:FONT_B,maxW:VW-160});
     ctx.globalAlpha=1;
+  } else if(seg.kind==="recap"){
+    ctx.fillStyle="rgba(0,0,0,.62)"; ctx.fillRect(0,0,VW,VH);
+    textBlock(ctx,"PREVIOUSLY",{y:VH*.36,size:30,weight:600,font:FONT_M,color:acc,spacing:6,blur:0});
+    if(seg.voice) drawCaptions(ctx,seg.voice,local,VH*.5,acc); else typed(seg.text,VH*.5,44,{weight:500,font:FONT_B,lh:1.3});
   } else if(seg.kind==="end"){
     shade(ctx,.5,.92); ctx.fillStyle="rgba(0,0,0,.35)"; ctx.fillRect(0,0,VW,VH);
     textBlock(ctx,ch.n<s.total?"To be continued…":"THE END",{y:470,size:66});
@@ -1556,11 +1673,14 @@ function drawSeg(ctx,s,ch,seg,local,imgs,t){
     ctx.restore();
   } else {
     shade(ctx,.55,.9);
+    if(seg.beat==="cliff"){ ctx.fillStyle=`rgba(0,0,0,${.35*p})`; ctx.fillRect(0,0,VW,VH); }
     textBlock(ctx,`${s.title} · ${ch.n===s.total?"Finale":"Part "+ch.n}`,{y:96,size:28,weight:600,font:FONT_B,color:"rgba(255,255,255,.85)",blur:8});
-    const txt=seg.sc.onScreen; const size=txt.length<55?58:txt.length<85?50:44;
-    const shown=Math.floor(txt.length*Math.min(1,local/Math.max(1.2,seg.dur*.45)));
-    const h=textBlock(ctx,txt,{y:VH*.7,size,shown,maxW:VW-110});
-    ctx.fillStyle=acc; ctx.fillRect(VW/2-40,VH*.7+h/2+28,80*Math.min(1,local/.8),5);
+    if(seg.voice) drawCaptions(ctx,seg.voice,local,VH*.7,acc);
+    else { const txt=seg.sc.onScreen; const size=txt.length<55?58:txt.length<85?50:44;
+      const shown=Math.floor(txt.length*Math.min(1,local/Math.max(1.2,seg.dur*.45)));
+      const h=textBlock(ctx,txt,{y:VH*.7,size,shown,maxW:VW-110});
+      ctx.fillStyle=acc; ctx.fillRect(VW/2-40,VH*.7+h/2+28,80*Math.min(1,local/.8),5); }
+    if(seg.beat==="twist") flash(ctx,local,.35,"#fff");
   }
 }
 function drawFrame(ctx,s,ch,plan,imgs,t){
@@ -1628,12 +1748,19 @@ function bedSound(ac,out,kind,t,dur){
   if(c.noise){ const n=noiseSrc(ac); n.loop=true; const ng=ac.createGain(); ng.gain.value=c.noise; n.connect(ng).connect(f); n.start(t); n.stop(t+dur); }
   if(c.drums) FX.drums(ac,out,t+1,dur-2,.55);
 }
-function scheduleAudio(ac,out,s,ch,plan,t0){
-  bedSound(ac,out,G(s.genre).bed,t0,plan.total);
+function scheduleAudio(ac,out,s,ch,plan,t0,narrated){
+  const bed=ac.createGain(); bed.gain.value=narrated?.4:1; bed.connect(out); // music sits under the voice
+  const fx=ac.createGain(); fx.gain.value=narrated?.7:1; fx.connect(out);
+  bedSound(ac,bed,G(s.genre).bed,t0,plan.total);
   plan.segs.forEach(seg=>{ const t=t0+seg.t0;
-    if(seg.kind==="title") FX.stinger(ac,out,t+.1);
-    else if(seg.kind==="end"){ FX.riser(ac,out,t,seg.dur-.8); FX.impact(ac,out,t+seg.dur-.8); }
-    else { const f=FX[seg.sc.sfx]; if(f) f(ac,out,t+.15,seg.dur-.15); } });
+    if(seg.kind==="hook"){ FX.impact(ac,fx,t+.02); FX.whoosh(ac,fx,t); }
+    else if(seg.kind==="title") FX.stinger(ac,fx,t+.1);
+    else if(seg.kind==="recap") FX.bell(ac,fx,t+.1);
+    else if(seg.kind==="end"){ FX.riser(ac,fx,t,seg.dur-.8); FX.impact(ac,fx,t+seg.dur-.8); }
+    else { const f=FX[seg.sc.sfx]; if(f) f(ac,fx,t+.15,seg.dur-.15);
+      if(seg.beat==="twist") FX.stinger(ac,fx,t+.02);
+      if(seg.beat==="cliff") FX.riser(ac,fx,t,Math.min(3,seg.dur)); }
+    if(seg.voice){ const src=ac.createBufferSource(); src.buffer=seg.voice.buf; const vg=ac.createGain(); vg.gain.value=1.2; src.connect(vg).connect(out); src.start(t+NARR_LEAD); } });
 }
 
 /* ---- player and exporter ---- */
@@ -1663,7 +1790,10 @@ async function playChapter(s,ch,record,opts={}){
   const imgs=await loadChapterImages(s,ch,(d,n)=>setPlayMsg(`Pictures ${d} of ${n} ready…`));
   if(!tmp.play||tmp.play.id!==id) return;
   const missing=imgs.filter(x=>!x).length;
-  const plan=videoPlan(s,ch), c=stageCanvas(), ctx=c.getContext("2d");
+  let nar=null;
+  if(voiceId()){ setPlayMsg("Recording the narration…"); nar=await loadNarration(s,ch,(d,n)=>setPlayMsg(`Narration ${d} of ${n} ready…`)); if(!tmp.play||tmp.play.id!==id) return; }
+  const voiceGap=nar&&nar.fails?` · narration missing on ${nar.fails} line${nar.fails>1?"s":""}`:"";
+  const plan=videoPlan(s,ch,nar), c=stageCanvas(), ctx=c.getContext("2d");
   const ac=new AC(); try{ await ac.resume(); }catch(e){}
   const master=ac.createGain(); master.gain.value=.9; const comp=ac.createDynamicsCompressor(); master.connect(comp); comp.connect(ac.destination);
   let rec=null, chunks=[], mime="";
@@ -1673,7 +1803,7 @@ async function playChapter(s,ch,record,opts={}){
     mime=pickMime(); rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:6e6}:undefined);
     rec.ondataavailable=e=>{ if(e.data&&e.data.size) chunks.push(e.data); };
   }
-  const t0=ac.currentTime+.25; scheduleAudio(ac,master,s,ch,plan,t0);
+  const t0=ac.currentTime+.25; scheduleAudio(ac,master,s,ch,plan,t0,!!nar);
   Object.assign(tmp.play,{ac,rec});
   if(rec) rec.start(500);
   let hidden=false;
@@ -1681,7 +1811,7 @@ async function playChapter(s,ch,record,opts={}){
     tmp.play.abort=()=>{ hidden=true; resolve(false); };
     const loop=()=>{ const p=tmp.play; if(!p||p.id!==id){ resolve(false); return; }
       const t=ac.currentTime-t0; drawFrame(ctx,s,ch,plan,imgs,Math.max(0,Math.min(t,plan.total-.001)));
-      setPlayMsg(`${record?"Recording":"Playing"} ${secs(Math.max(0,t))} / ${secs(plan.total)}${record?" · keep this tab open and visible":""}${missing?` · ${missing} scene${missing>1?"s":""} using mood art`:""}`);
+      setPlayMsg(`${record?"Recording":"Playing"} ${secs(Math.max(0,t))} / ${secs(plan.total)}${record?" · keep this tab open and visible":""}${missing?` · ${missing} scene${missing>1?"s":""} using mood art`:""}${voiceGap}`);
       if(p.stop){ resolve(false); return; } if(t>=plan.total){ resolve(true); return; }
       requestAnimationFrame(loop); };
     loop(); });
@@ -1735,6 +1865,9 @@ function vStories(){
     <div><div class="sub" style="font-weight:600;font-size:12.5px;margin-bottom:6px">Genre rotation</div><div class="chips">${Object.keys(GENRES).map(k=>`<label class="chip" style="cursor:pointer"><input type="checkbox" data-rot="${k}" ${set.rotate.includes(k)?"checked":""}> ${esc(G(k).name)}</label>`).join("")}</div></div>
     <div class="row"><label class="f">Keep written ahead<select data-sset="ahead" id="ss_ahead">${[1,2,3,5].map(n=>`<option value="${n}" ${n==set.ahead?"selected":""}>${n} part${n>1?"s":""}</option>`).join("")}</select></label>
       <label class="f">Video pictures<select data-sset="images" id="ss_images"><option value="ai" ${set.images==="ai"?"selected":""}>AI pictures for every scene</option><option value="mood" ${set.images==="mood"?"selected":""}>Mood art only (no pictures)</option></select></label></div>
+    <div class="row"><label class="f">Video style<select data-sset="style" id="ss_style"><option value="cinematic" ${set.style==="cinematic"?"selected":""}>Cinematic: hook, build-up, twist, cliffhanger</option><option value="classic" ${set.style!=="cinematic"?"selected":""}>Classic: scenes with typed lines</option></select></label>
+      <label class="f">Narrator<select data-sset="voice" id="ss_voice" ${tmp.voice&&tmp.voice.available&&set.style==="cinematic"?"":"disabled"}>${tmp.voice&&tmp.voice.available?`<option value="off" ${set.voice==="off"?"selected":""}>No narration</option>${tmp.voice.voices.map(v=>`<option value="${esc(v.id)}" ${voiceId()===v.id?"selected":""}>${esc(v.name)}</option>`).join("")}`:`<option>${set.style==="cinematic"?"Needs a voice service":"Cinematic style only"}</option>`}</select></label></div>
+    <p class="sub">${set.style!=="cinematic"?"Classic videos show each scene's line typed on screen.":tmp.voice&&tmp.voice.available?`Cinematic videos open on a 3-second hook, then build up to a twist and end on the cliffhanger. ${set.voice==="off"?"Narration is off.":`A ${esc(tmp.voice.provider)} voice narrates each part, with captions that light up word by word. Each narrated part uses a little of your voice service's credit.`}`:"Cinematic videos open on a 3-second hook, then build up to a twist and end on the cliffhanger. For a narrator with word-by-word captions, run the app's server with a voice service key (ElevenLabs, OpenAI or Google, see README)."}</p>
     <label class="check"><input type="checkbox" data-sset="exclusive" ${set.exclusive?"checked":""}> Accounts running a story post only the story (no regular posts)</label>
     <p class="sub">Parts follow your review setting: while review is on, each part waits in the Post queue for your approval. Parts are written with the same AI as your posts; pictures come from a free AI image service, and when a picture can't load the video uses mood art.</p>
   </section></div>
@@ -1800,15 +1933,19 @@ function chapterItem(s,c){
 function videoPanel(s,ch){
   const g=G(s.genre), set=S.stories.settings;
   return `<section class="panel" id="videoPanel"><div class="panel-head"><h2>Video: Part ${ch.n}</h2><span class="sp"></span><button class="btn sm ghost" data-act="vid-close">Close</button></div>
-  <p class="sub">A vertical 9:16 video for TikTok, Reels, Shorts and Snapchat: ${set.images==="mood"?"mood art":"a picture"} for every scene, story lines typed on screen, a ${esc(g.name.toLowerCase())} soundtrack and a sound effect on every beat. Edit the lines or sounds below, or add your own picture to any scene.</p>
+  <p class="sub">${set.style==="cinematic"?`A vertical 9:16 cinematic video: a 3-second hook, the title, ${ch.n>1?"a quick recap, ":""}build-up scenes, a twist and a cliffhanger, then a follow card. ${voiceId()?"A narrator tells the story with captions that light up word by word.":"Story lines type onto the screen."}`:`A vertical 9:16 video: ${set.images==="mood"?"mood art":"a picture"} for every scene and story lines typed on screen.`} A ${esc(g.name.toLowerCase())} soundtrack plays underneath with a sound effect on every beat. Edit the lines, sounds and beats below, or add your own picture to any scene.</p>
   <div class="vgrid">
     <div style="display:flex;flex-direction:column;gap:10px;min-width:0"><div class="stage" id="storyStage"></div>
       <div class="mono sub" id="playMsg" aria-live="polite" style="min-height:1.5em;text-align:center">${esc(tmp.playMsg||"")}</div>
       <div class="toolbar" style="justify-content:center">${tmp.play?`<button class="btn" data-act="vid-stop">Stop</button>`:`<button class="btn primary" data-act="vid-play">▶ Preview with sound</button><button class="btn" data-act="vid-export">Export video</button>${ytButton(s,ch)}`}</div>
       <p class="sub" style="text-align:center">Export records in real time (about ${Math.round(videoPlan(s,ch).total)} seconds). Chrome or Edge on a computer works best.</p></div>
-    <div style="min-width:0"><div class="scenes">${ch.scenes.map((sc,i)=>{ const x=tmp.imgCache[imgKey(s,ch,i)]; const src=x&&x.img?x.img.src:"";
+    <div style="min-width:0;display:flex;flex-direction:column;gap:12px">${set.style==="cinematic"?`<label class="f">Opening hook (the first 3 seconds)<input type="text" id="ch_hook" data-hook value="${esc(cineHook(s,ch))}"></label>
+      ${ch.n>1?`<label class="f">Previously (recap line)<input type="text" id="ch_recap" data-recap value="${esc(cineRecap(s,ch))}"></label>`:""}`:""}
+      <div class="scenes">${ch.scenes.map((sc,i)=>{ const x=tmp.imgCache[imgKey(s,ch,i)]; const src=x&&x.img?x.img.src:"";
       return `<div class="scene"><div class="thumb" style="${src?`background-image:url('${esc(src)}')`:`background:linear-gradient(160deg,${g.pal[1]},${g.pal[0]})`}"><b>${i+1}</b></div>
-      <div class="cap"><textarea id="sct_${i}" data-scenetxt="${i}" aria-label="On-screen line for scene ${i+1}">${esc(sc.onScreen)}</textarea>
+      <div class="cap">${set.style==="cinematic"?`<select id="scb_${i}" data-scenebeat="${i}" aria-label="Beat for scene ${i+1}">${Object.entries(BEATS).map(([k,l])=>`<option value="${k}" ${cineBeat(ch,i)===k?"selected":""}>${l}</option>`).join("")}</select>
+      <small class="lbl">Narrator says</small><textarea id="scn_${i}" data-scenenar="${i}" aria-label="Narration for scene ${i+1}" placeholder="Narration (leave empty to use the on-screen line)">${esc(sc.narration||"")}</textarea>`:""}
+      ${set.style==="cinematic"?`<small class="lbl">On screen</small>`:""}<textarea id="sct_${i}" data-scenetxt="${i}" aria-label="On-screen line for scene ${i+1}">${esc(sc.onScreen)}</textarea>
       <select id="scf_${i}" data-scenefx="${i}" aria-label="Sound effect for scene ${i+1}">${SFX.map(f=>`<option value="${f}" ${sc.sfx===f?"selected":""}>${f==="none"?"No effect":"Sound: "+f}</option>`).join("")}</select>
       <label class="btn sm">${ICON.plus} My picture<input type="file" accept="image/*" data-sceneup="${i}" hidden></label></div></div>`; }).join("")}</div></div>
   </div></section>`;
@@ -1897,6 +2034,9 @@ Object.assign(handlers,{
 document.addEventListener("input",e=>{ const t=e.target;
   if(t.dataset.ns && t.tagName!=="SELECT"){ nsDraft()[t.dataset.ns]=t.value; }
   if(t.dataset.scenetxt!=null){ const c=currentStory(); if(c){ c.ch.scenes[Number(t.dataset.scenetxt)].onScreen=t.value.slice(0,160); save(); } }
+  if(t.dataset.scenenar!=null){ const c=currentStory(); if(c){ c.ch.scenes[Number(t.dataset.scenenar)].narration=t.value.slice(0,320); save(); } }
+  if(t.dataset.hook!=null){ const c=currentStory(); if(c){ c.ch.hook=t.value.slice(0,140); save(); } }
+  if(t.dataset.recap!=null){ const c=currentStory(); if(c){ c.ch.recap=t.value.slice(0,200); save(); } }
 });
 document.addEventListener("change",e=>{ const t=e.target;
   if(t.dataset.ns && t.tagName==="SELECT"){ const k=t.dataset.ns; nsDraft()[k]=(k==="total"||k==="perDay")?Number(t.value):t.value; return; }
@@ -1905,6 +2045,7 @@ document.addEventListener("change",e=>{ const t=e.target;
     if(k==="exclusive") log(t.checked?"Story accounts now post only their story.":"Story accounts post regular posts too."); save(); render(); return; }
   if(t.dataset.yt){ const k=t.dataset.yt; S.youtube[k]=t.type==="checkbox"?t.checked:t.value; save(); render(); return; }
   if(t.dataset.rot){ const r=S.stories.settings.rotate, k=t.dataset.rot; if(t.checked){ if(!r.includes(k)) r.push(k); } else r.splice(r.indexOf(k),1); save(); return; }
+  if(t.dataset.scenebeat!=null){ const c=currentStory(); if(c){ c.ch.scenes[Number(t.dataset.scenebeat)].beat=t.value; save(); render(); } return; }
   if(t.dataset.scenefx!=null){ const c=currentStory(); if(c){ c.ch.scenes[Number(t.dataset.scenefx)].sfx=t.value; save(); } return; }
   if(t.dataset.sceneup!=null && t.files&&t.files[0]){ const c=currentStory(); if(!c) return; const i=Number(t.dataset.sceneup);
     const url=URL.createObjectURL(t.files[0]); loadImg(url,15000).then(im=>{ if(!im){ toast("Couldn't open that picture."); return; } tmp.imgCache[imgKey(c.s,c.ch,i)]={img:im,mine:true}; render(); toast(`Picture added to scene ${i+1}. It stays until you reload the page.`); }); }
@@ -1962,7 +2103,7 @@ handlers["desk-app"]=async()=>{ const i=tmp.desk&&tmp.desk.install; if(!i) retur
   catch(e){ fail(); }
   railFoot(); };
 
-render(); railFoot(); ytRefresh();
+render(); railFoot(); ytRefresh(); voiceRefresh();
 setInterval(tick, 15000);
 setTimeout(tick, 2000);
 </script>
