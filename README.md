@@ -94,6 +94,10 @@ Under **Story autopilot**, **Video style** picks how story videos are built:
 
 **Narrator voice.** A narrator reads the hook, recap and every scene, and captions light up word by word (TikTok style). Music and effects duck under the voice, and each scene lasts as long as its narration. Pick the voice under **Narrator**.
 
+**Emotional narration.** Each scene has a mood (eerie, tense, sad, action and so on) and a beat, and the narrator follows them. It's hushed and slow on eerie or sad scenes, quicker in action, and holds longer pauses before the twist and the cliffhanger. Offline voices change pace and pauses. Online voices also change tone: OpenAI gets a direction for each line, ElevenLabs reads more expressively on dramatic beats, and Google changes pitch. Change a scene's mood in the Video panel to change how it's read.
+
+**Video length.** Under **Story autopilot**, **Video length** sets how long each part's video runs: about 1 minute (6 to 8 scenes), 2 minutes (10 to 12, the default) or 3 minutes (14 to 16). It applies to parts written after you change it. Every scene gets its own picture, and the free picture service makes about one a minute, so a long part's first play takes a while.
+
 **Free offline voices (no account, no key).** These run on your own computer, so nothing is sent anywhere and nothing is charged:
 
 - **Piper** sounds natural, close to the paid services. Install it once from the app's folder:

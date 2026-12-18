@@ -55,6 +55,37 @@ async function voices() {
   return [];
 }
 
+// ---------- emotion ----------
+// Each scene says how it feels (its mood, and its beat: hook, build, twist, cliff or end).
+// rate: speaking speed (1 = normal). pause: seconds of silence between sentences.
+// tone: how an expressive online voice should sound. pitch: semitones for Google voices.
+const FEEL = {
+  eerie: { rate: 0.88, pause: 0.5, tone: "hushed, slow and eerie, as if sharing a secret in the dark", pitch: -1.5 },
+  dark: { rate: 0.9, pause: 0.45, tone: "low, grave and ominous", pitch: -2 },
+  tense: { rate: 1.04, pause: 0.3, tone: "tense and urgent, holding your breath", pitch: 0 },
+  mysterious: { rate: 0.93, pause: 0.42, tone: "curious and mysterious, drawing the listener in", pitch: -0.5 },
+  sad: { rate: 0.86, pause: 0.55, tone: "soft, heavy and heartbroken", pitch: -1 },
+  romantic: { rate: 0.92, pause: 0.42, tone: "warm, tender and intimate", pitch: 0.5 },
+  hopeful: { rate: 0.98, pause: 0.35, tone: "warm and rising with hope", pitch: 1 },
+  epic: { rate: 0.95, pause: 0.4, tone: "grand, powerful and stirring", pitch: -0.5 },
+  action: { rate: 1.12, pause: 0.2, tone: "fast, breathless and intense", pitch: 0.5 },
+  calm: { rate: 0.97, pause: 0.35, tone: "calm and clear", pitch: 0 },
+  funny: { rate: 1.05, pause: 0.3, tone: "playful, light and amused", pitch: 1.5 },
+};
+const BEAT_FEEL = {
+  hook: { rate: 1.04, pause: 0.3, tone: "a gripping opening line that makes people stop scrolling" },
+  twist: { rate: 0.88, pause: 0.65, tone: "slow and shocked, letting the reveal land, with a pause before the key words" },
+  cliff: { rate: 0.85, pause: 0.7, tone: "slow, suspenseful and chilling, leaving the listener desperate for more" },
+  end: { rate: 1, pause: 0.3, tone: "friendly and inviting" },
+};
+function delivery(mood, beat) {
+  const m = FEEL[mood] || FEEL.tense, b = BEAT_FEEL[beat];
+  if (!b) return { ...m, beat: beat || "" };
+  // the beat sets the pace; the mood still colours the tone
+  return { rate: beat === "hook" || beat === "end" ? b.rate : Math.min(b.rate, m.rate), pause: Math.max(b.pause, beat === "end" ? 0 : m.pause), tone: beat === "end" ? b.tone : m.tone + "; " + b.tone, pitch: m.pitch, beat };
+}
+const feelKey = (f) => [f.rate, f.pause, f.pitch, f.beat].join(",");
+
 // ---------- offline voices ----------
 const OFFLINE = String(process.env.OFFLINE_VOICES || "on").toLowerCase() !== "off";
 const ROOT = __dirname;
@@ -90,7 +121,7 @@ function pretty(file) {
   return `${who}: ${sex}${lang}${m[4] ? ", " + m[4].replace("x_", "extra ") + " quality" : ""}`;
 }
 const PS_LIST = "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Gender + '|' + $_.VoiceInfo.Culture }";
-const PS_SAY = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; if($env:TTS_VOICE){ $s.SelectVoice($env:TTS_VOICE) }; $s.Rate=0; $s.SetOutputToWaveFile($env:TTS_OUT); $s.Speak([IO.File]::ReadAllText($env:TTS_IN,[Text.Encoding]::UTF8)); $s.Dispose()";
+const PS_SAY = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; if($env:TTS_VOICE){ $s.SelectVoice($env:TTS_VOICE) }; $s.Rate=[int]$env:TTS_RATE; $s.SetOutputToWaveFile($env:TTS_OUT); $s.Speak([IO.File]::ReadAllText($env:TTS_IN,[Text.Encoding]::UTF8)); $s.Dispose()";
 const ESPEAK_VOICES = [["en-us", "US English: male"], ["en-us+f3", "US English: female"], ["en-gb", "British English: male"], ["en-gb+f3", "British English: female"]];
 
 let local = null; // { at, list: [{ id, name }], engines: { piper, system } }
@@ -133,23 +164,24 @@ async function findLocal() {
   return local;
 }
 
-async function speakLocal(text, voice) {
+async function speakLocal(text, voice, feel) {
   const out = tmpFile(".wav"), cleanup = [out];
   try {
     let r;
     if (voice.startsWith("piper:")) {
       const name = voice.slice(6), dir = fs.statSync(PIPER_VOICES).isDirectory() ? PIPER_VOICES : path.dirname(PIPER_VOICES);
       const model = path.join(dir, path.basename(name));
-      r = await run(PIPER, ["--model", model, "--output_file", out, "--sentence_silence", "0.25"], { input: text });
+      // length_scale > 1 is slower; noise settings a little above Piper's defaults give livelier, less flat speech
+      r = await run(PIPER, ["--model", model, "--output_file", out, "--sentence_silence", String(feel.pause), "--length_scale", (1 / feel.rate).toFixed(3), "--noise_scale", "0.75", "--noise_w", "0.9"], { input: text });
     } else if (process.platform === "win32") {
       const inp = tmpFile(".txt"); cleanup.push(inp); fs.writeFileSync(inp, text, "utf8");
-      r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", PS_SAY], { env: { TTS_IN: inp, TTS_OUT: out, TTS_VOICE: voice.slice(4) } });
+      r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", PS_SAY], { env: { TTS_IN: inp, TTS_OUT: out, TTS_VOICE: voice.slice(4), TTS_RATE: String(Math.round((feel.rate - 1) * 10)) } });
     } else if (process.platform === "darwin") {
       const inp = tmpFile(".txt"); cleanup.push(inp); fs.writeFileSync(inp, text, "utf8");
-      r = await run("say", ["-v", voice.slice(4), "-f", inp, "-o", out, "--data-format=LEI16@22050"]);
+      r = await run("say", ["-v", voice.slice(4), "-r", String(Math.round(180 * feel.rate)), "-f", inp, "-o", out, "--data-format=LEI16@22050"]);
     } else {
       const inp = tmpFile(".txt"); cleanup.push(inp); fs.writeFileSync(inp, text, "utf8");
-      r = await run((local && local.engines.system) || "espeak-ng", ["-v", voice.slice(4), "-s", "160", "-f", inp, "-w", out]);
+      r = await run((local && local.engines.system) || "espeak-ng", ["-v", voice.slice(4), "-s", String(Math.round(160 * feel.rate)), "-g", String(Math.round(feel.pause * 20)), "-f", inp, "-w", out]);
     }
     if (r.code !== 0 || !fs.existsSync(out) || fs.statSync(out).size < 100) throw new Error("Offline voice failed (" + r.code + "): " + (r.err || "").slice(0, 300));
     return { type: "audio/wav", buf: fs.readFileSync(out) };
@@ -174,10 +206,11 @@ function allowed(req) {
 }
 const send = (res, code, obj) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(obj)); };
 
-async function speak(text, voice) {
+async function speak(text, voice, feel) {
   if (PROVIDER === "openai") {
     const body = { model: OPENAI_MODEL, voice, input: text, response_format: "mp3" };
-    if (/gpt-4o/.test(OPENAI_MODEL)) body.instructions = "You narrate short, gripping story videos. Speak like a skilled storyteller: vivid, suspenseful, natural pace, with tension in dramatic moments.";
+    if (/gpt-4o/.test(OPENAI_MODEL)) body.instructions = `You narrate short, gripping story videos like a skilled storyteller who feels every word. For this line, sound ${feel.tone}. Let pauses breathe at "…" and before the key words.`;
+    else body.speed = feel.rate;
     const r = await fetch("https://api.openai.com/v1/audio/speech", {
       method: "POST", headers: { Authorization: "Bearer " + KEYS.openai, "Content-Type": "application/json" },
       body: JSON.stringify(body), signal: AbortSignal.timeout(60000),
@@ -188,7 +221,8 @@ async function speak(text, voice) {
   if (PROVIDER === "elevenlabs") {
     const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`, {
       method: "POST", headers: { "xi-api-key": KEYS.elevenlabs, "Content-Type": "application/json", Accept: "audio/mpeg" },
-      body: JSON.stringify({ text, model_id: ELEVEN_MODEL }), signal: AbortSignal.timeout(60000),
+      // Lower stability and more style give a more emotional read; calm lines stay steadier
+      body: JSON.stringify({ text, model_id: ELEVEN_MODEL, voice_settings: { stability: feel.beat === "end" ? 0.5 : 0.32, similarity_boost: 0.75, style: feel.beat === "twist" || feel.beat === "cliff" ? 0.65 : 0.45, use_speaker_boost: true, speed: Math.max(0.8, Math.min(1.15, feel.rate)) } }), signal: AbortSignal.timeout(60000),
     });
     if (!r.ok) throw new Error("ElevenLabs voice error " + r.status + " " + (await r.text()).slice(0, 300));
     return { type: "audio/mpeg", buf: Buffer.from(await r.arrayBuffer()) };
@@ -196,7 +230,7 @@ async function speak(text, voice) {
   if (PROVIDER === "google") {
     const r = await fetch("https://texttospeech.googleapis.com/v1/text:synthesize?key=" + encodeURIComponent(KEYS.google), {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input: { text }, voice: { languageCode: voice.split("-").slice(0, 2).join("-"), name: voice }, audioConfig: { audioEncoding: "MP3", speakingRate: 1.04 } }),
+      body: JSON.stringify({ input: { text }, voice: { languageCode: voice.split("-").slice(0, 2).join("-"), name: voice }, audioConfig: { audioEncoding: "MP3", speakingRate: +(1.04 * feel.rate).toFixed(2), pitch: feel.pitch || 0 } }),
       signal: AbortSignal.timeout(60000),
     });
     const d = await r.json().catch(() => ({}));
@@ -223,16 +257,19 @@ async function synth(req, res) {
   if (limited(req.socket.remoteAddress)) return send(res, 429, { error: "Too many narration requests. Try again in a few minutes." });
   let body = "";
   for await (const c of req) { body += c; if (body.length > 20000) return send(res, 413, { error: "Too large" }); }
-  let text, voice;
-  try { const b = JSON.parse(body); text = String(b.text || "").replace(/\s+/g, " ").trim().slice(0, 600); voice = String(b.voice || ""); } catch (_) { return send(res, 400, { error: "Bad request" }); }
+  let text, voice, feel;
+  try {
+    const b = JSON.parse(body); text = String(b.text || "").replace(/\s+/g, " ").trim().slice(0, 600); voice = String(b.voice || "");
+    feel = delivery(String(b.mood || ""), String(b.beat || ""));
+  } catch (_) { return send(res, 400, { error: "Bad request" }); }
   if (!text) return send(res, 400, { error: "Nothing to say." });
   const ids = (await allVoices()).list.map((v) => v.id);
   if (!ids.includes(voice)) voice = ids[0];
   if (!voice) return send(res, 503, { error: "No voices are set up. Run npm run get-voice for a free offline voice, or add a voice service key (see README)." });
-  const key = crypto.createHash("sha1").update((isLocal(voice) ? "local" : PROVIDER) + "|" + voice + "|" + text).digest("hex");
+  const key = crypto.createHash("sha1").update((isLocal(voice) ? "local" : PROVIDER) + "|" + voice + "|" + feelKey(feel) + "|" + text).digest("hex");
   try {
     let out = cache.get(key);
-    if (!out) { out = isLocal(voice) ? await speakLocal(text, voice) : await speak(text, voice); remember(key, out); }
+    if (!out) { out = isLocal(voice) ? await speakLocal(text, voice, feel) : await speak(text, voice, feel); remember(key, out); }
     res.writeHead(200, { "Content-Type": out.type, "Content-Length": out.buf.length, "Cache-Control": "private, max-age=86400" });
     res.end(out.buf);
   } catch (e) {
