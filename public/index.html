@@ -331,6 +331,7 @@ function exampleSeries(){
   };
 }
 function migrate(){
+  if(!S.youtube) S.youtube={auto:true, privacy:"public", synthetic:true, kids:false};
   if(!S.stories) S.stories = {
     settings:{autoNew:true, rotate:["thriller","romance","fantasy","horror","mystery","scifi","folklore","drama"], rotIdx:0, ahead:1, images:"ai", exclusive:false},
     series:[exampleSeries()]
@@ -447,6 +448,116 @@ function aiErrMsg(e){
   return "AI couldn't finish that request, so the built-in templates were used.";
 }
 
+/* ---------------- YouTube uploads (through the server's /api/youtube routes) ---------------- */
+const YT_KEY="autopilot-yt-key"; // the optional APP_KEY, kept in this browser only (never in the synced state)
+const ytKey=()=>{ try{ return localStorage.getItem(YT_KEY)||""; }catch(e){ return ""; } };
+function ytFetch(path,opts={}){ const headers={...(opts.headers||{})}; const k=ytKey(); if(k) headers["x-app-key"]=k; return fetch(path,{...opts,headers}); }
+async function ytJson(r){ try{ return await r.json(); }catch(e){ return {}; } }
+const ytLive=()=>!!(tmp.yt&&tmp.yt.allowed&&tmp.yt.connected);
+function ytSyncAccount(){
+  const a=S.accounts.youtube; if(!a||!tmp.yt) return;
+  if(ytLive()){ const h=(tmp.yt.channel&&tmp.yt.channel.title)||a.handle||"channel";
+    if(!a.connected||a.demo||a.handle!==h){ Object.assign(a,{connected:true,demo:false,handle:h}); if(!a.times||!a.times.length) a.times=["18:00"]; save(); } }
+  else if(tmp.yt.allowed&&a.connected&&!a.demo){ a.connected=false; save(); }
+}
+async function ytRefresh(){
+  if(window.claude){ tmp.yt={server:false}; return; }
+  try{ const r=await ytFetch("api/youtube/status",{cache:"no-store"}); const ct=r.headers.get("content-type")||"";
+    tmp.yt=r.ok&&ct.includes("json")?{server:true,...await r.json()}:{server:false}; }
+  catch(e){ tmp.yt={server:false}; }
+  if(tmp.ytJustConnected&&ytLive()){ tmp.ytJustConnected=false; log(`Connected the YouTube channel ${tmp.yt.channel?tmp.yt.channel.title:""}. Story parts will upload as Shorts.`); }
+  ytSyncAccount(); render();
+}
+(function ytReturn(){ const q=new URLSearchParams(location.search); const r=q.get("youtube"); if(!r) return;
+  view="accounts"; history.replaceState(null,"",location.pathname);
+  if(r==="connected") tmp.ytJustConnected=true;
+  setTimeout(()=>toast(r==="connected"?"YouTube channel connected.":String(q.get("reason")||"Couldn't connect YouTube.").slice(0,200)),400); })();
+function ytMeta(s,ch,p){
+  const a=p?{text:p.text,tags:p.hashtags}:chapterPost(s,ch,"youtube"); const tags=a.tags||[]; const y=S.youtube;
+  const schedule=y.privacy==="public"&&p&&p.when>now()+20*60e3;
+  return {title:clip(`${s.title}: Part ${ch.n}${ch.n===s.total?" (Finale)":""}, ${ch.title}`,100),
+    description:`${a.text}\n\n${[...tags,"#Shorts"].join(" ")}`.trim(),
+    tags:[...tags,s.title,G(s.genre).name,"story"], privacy:y.privacy,
+    publishAt:schedule?new Date(p.when).toISOString():null, madeForKids:!!y.kids, synthetic:y.synthetic!==false};
+}
+async function ytSend(blob,meta){
+  const r=await ytFetch("api/youtube/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...meta,size:blob.size,mime:blob.type})});
+  const a=await ytJson(r); if(!r.ok||!a.id) throw new Error(a.error||"Couldn't start the YouTube upload.");
+  const u=await ytFetch("api/youtube/upload/"+a.id,{method:"PUT",headers:{"Content-Type":blob.type},body:blob});
+  const b=await ytJson(u); if(!u.ok||!b.videoId) throw new Error(b.error||"The YouTube upload failed.");
+  return b;
+}
+// Records a part's video in this tab, then uploads it. p is the part's YouTube post (null for a one-off upload).
+async function ytPublish(s,ch,p,manual){
+  if(tmp.ytBusy){ if(manual) toast("A YouTube upload is already running."); return false; }
+  tmp.ytBusy={seriesId:s.id,n:ch.n};
+  try{
+    if(!manual) toast(`Making the YouTube video for ${s.title} Part ${ch.n}. Keep this tab open.`);
+    const blob=await playChapter(s,ch,true,{keep:true});
+    if(!blob){ tmp.ytPauseUntil=now()+2*60e3; return false; }
+    setPlayMsg("Uploading to YouTube…"); render();
+    const r=await ytSend(blob,ytMeta(s,ch,p));
+    if(!p){ const a=chapterPost(s,ch,"youtube");
+      p={id:uid(),platform:"youtube",when:now(),text:a.text,hashtags:a.tags||[],format:"video",status:"approved",source:"story",seriesId:s.id,chapter:ch.n}; S.posts.push(p); }
+    Object.assign(p,{ytId:r.videoId,ytUrl:r.url,ytFails:0,example:false});
+    const goes=r.publishAt?Date.parse(r.publishAt):0;
+    if(goes>now()){ p.status="approved"; p.note=`Uploaded to YouTube. It goes public ${fmtWhen(goes)}.`; log(`Uploaded ${s.title} Part ${ch.n} to YouTube. It goes public ${fmtWhen(goes)}.`); }
+    else { p.status="posted"; p.postedAt=now(); if(p.when>now()) p.when=now(); p.note=`On YouTube (${r.privacy}).`; log(`Published ${s.title} Part ${ch.n} on YouTube (${r.privacy}): ${r.url}`); }
+    setPlayMsg("Uploaded to YouTube."); toast(`Part ${ch.n} is on YouTube.`);
+    return true;
+  }catch(e){
+    const msg=(e&&e.message)||"The YouTube upload failed.";
+    if(p){ p.ytFails=(p.ytFails||0)+1; if(p.ytFails>=3){ p.status="blocked"; p.note=msg+" Press Post now to try again."; } }
+    tmp.ytPauseUntil=now()+(/limit|tomorrow/i.test(msg)?6*3600e3:10*60e3);
+    log(`YouTube upload of ${s.title} Part ${ch.n} failed: ${msg}`,"warn"); setPlayMsg(msg); toast(msg);
+    if(/connect/i.test(msg)) ytRefresh();
+    return false;
+  }finally{ tmp.ytBusy=null; save(); render(); }
+}
+// A due YouTube post on a live channel: mark it posted once YouTube has it, block text posts
+function ytDue(p){
+  if(p.ytId){ p.status="posted"; p.postedAt=p.postedAt||now(); p.note="Live on YouTube."; log(`Part ${p.chapter} is now public on YouTube: ${p.ytUrl}`); return true; }
+  if(p.format!=="video"){ p.status="blocked"; p.note="YouTube only takes videos, so this text post can't go out there."; return true; }
+  return false; // the uploader below picks it up
+}
+// Autopilot: upload story parts due in the next 36 hours, one at a time, while this tab is visible
+function ytTick(){
+  if(!ytLive()||!S.youtube.auto||tmp.ytBusy||tmp.play||document.visibilityState!=="visible"||now()<(tmp.ytPauseUntil||0)) return;
+  const horizon=now()+36*3600e3;
+  const due=S.posts.filter(p=>p.platform==="youtube"&&p.source==="story"&&p.format==="video"&&!p.ytId&&(p.status==="approved"||(!S.approval&&p.status==="draft"))&&p.when<=horizon).sort((a,b)=>a.when-b.when);
+  for(const p of due){
+    const s=S.stories.series.find(x=>x.id===p.seriesId); const ch=s&&s.chapters.find(c=>c.n===p.chapter); if(!ch) continue;
+    const twin=S.posts.find(x=>x!==p&&x.platform==="youtube"&&x.seriesId===p.seriesId&&x.chapter===p.chapter&&x.ytId);
+    if(twin){ Object.assign(p,{ytId:twin.ytId,ytUrl:twin.ytUrl,status:"posted",postedAt:now(),note:"Already on YouTube."}); save(); continue; }
+    ytPublish(s,ch,p,false); return;
+  }
+}
+function ytPanel(){
+  const y=tmp.yt, set=S.youtube; if(!y) return "";
+  const code=t=>`<span class="mono">${t}</span>`;
+  let body;
+  if(!y.server) body=`<p class="sub">Automatic uploads need the app's server. Run it with ${code("npm start")} (README, Option B) and open the app from it.</p>`;
+  else if(!y.configured) body=`<p class="sub">The server is running, but YouTube isn't set up yet. Add ${code("YOUTUBE_CLIENT_ID")} and ${code("YOUTUBE_CLIENT_SECRET")} to your ${code(".env")} file and restart the server. The README shows how to get them.</p>`;
+  else if(!y.allowed) body=y.keyRequired
+    ?`<p class="sub">Enter the app key (${code("APP_KEY")} in your server settings) to manage YouTube from this browser.</p><div class="row"><label class="f">App key<input type="password" id="ytKeyIn" autocomplete="off"></label></div><div><button class="btn sm primary" data-act="yt-key">Save key</button></div>`
+    :`<p class="sub">For safety, YouTube can only be managed from the computer running the server. Open the app at ${code("http://localhost:"+(location.port||3000))} there, or set ${code("APP_KEY")} on the server.</p>`;
+  else if(!y.connected) body=`<p class="sub">Sign in with the Google account that owns your channel. The bot then makes each story part's video and uploads it as a Short.</p><div><button class="btn primary" data-act="yt-connect">Connect YouTube channel</button></div>`;
+  else body=`<div class="meta" style="font-size:13px">Connected to <b>${esc(y.channel&&y.channel.title||"your channel")}</b>${tmp.ytBusy?` · <span class="spin"></span> Working on Part ${tmp.ytBusy.n}…`:""}</div>
+    <label class="check"><input type="checkbox" data-yt="auto" ${set.auto?"checked":""}> Upload story parts automatically</label>
+    <div class="row"><label class="f">Visibility<select data-yt="privacy" id="yt_privacy">${[["public","Public, at each part's posting time"],["unlisted","Unlisted"],["private","Private"]].map(([v,l])=>`<option value="${v}" ${set.privacy===v?"selected":""}>${l}</option>`).join("")}</select></label></div>
+    <label class="check"><input type="checkbox" data-yt="synthetic" ${set.synthetic!==false?"checked":""}> Label videos as altered or synthetic content (YouTube requires this for realistic AI-made pictures)</label>
+    <label class="check"><input type="checkbox" data-yt="kids" ${set.kids?"checked":""}> Made for kids</label>
+    <p class="sub">Videos are made in this tab, so keep it open and visible on a computer (Chrome or Edge). Parts upload up to 36 hours early and YouTube makes them public at their posting time, so the tab doesn't have to be open then. YouTube allows about 6 uploads a day per app. Until Google approves your API project (a free audit, see README), YouTube keeps uploaded videos private.</p>
+    <div><button class="btn sm ghost danger" data-act="yt-disconnect">Disconnect</button></div>`;
+  return `<section class="panel"><div class="panel-head">${badge("youtube")}<h2>YouTube uploads</h2><span class="sp"></span>${ytLive()?'<span class="pill posted">Live</span>':""}</div>${body}</section>`;
+}
+function ytButton(s,ch){
+  if(!ytLive()) return "";
+  const done=chPosts(s,ch.n).find(p=>p.platform==="youtube"&&p.ytUrl);
+  if(done) return `<a class="btn" href="${esc(done.ytUrl)}" target="_blank" rel="noopener">On YouTube ↗</a>`;
+  return `<button class="btn" data-act="yt-upload" ${tmp.ytBusy?"disabled":""}>${tmp.ytBusy?'<span class="spin"></span> Uploading…':"Upload to YouTube"}</button>`;
+}
+
 /* ---------------- helpers ---------------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -485,7 +596,7 @@ function openSlots(daysAhead){
   const slots=[]; const taken=new Set(S.posts.filter(p=>p.status!=="posted"||p.when>now()-6e4).map(p=>p.platform+"|"+p.when));
   const storyOnly=new Set(S.stories&&S.stories.settings.exclusive? S.stories.series.filter(s=>s.status==="active").flatMap(s=>s.platforms):[]);
   for(let d=0; d<daysAhead; d++){
-    connected().filter(k=>!storyOnly.has(k)).forEach(k=>{
+    connected().filter(k=>!storyOnly.has(k)&&!(k==="youtube"&&ytLive())).forEach(k=>{
       const a=S.accounts[k]; (a.times||[]).slice(0,a.perDay||1).forEach(tm=>{
         const w=at(d,tm); if(w>now()+60e3 && !taken.has(k+"|"+w)) slots.push({platform:k,when:w});
       });
@@ -556,6 +667,7 @@ function tick(){
   S.posts.forEach(p=>{
     if(p.when<=now() && (p.status==="approved" || (!S.approval && p.status==="draft"))){
       const acc=S.accounts[p.platform];
+      if(p.platform==="youtube"&&acc&&acc.connected&&!acc.demo){ if(ytLive()&&ytDue(p)) changed=true; return; }
       if(!acc||!acc.connected){ p.status="blocked"; p.note="Account not linked"; log(`Skipped ${P(p.platform).name} post — account not linked.`,"warn"); }
       else{ p.status="posted"; p.postedAt=now(); log(`Posted to ${P(p.platform).name} @${acc.handle}${acc.demo?" (demo)":""}${p.thread&&p.thread.length>1?` (${p.thread.length}-post ${p.format==="long"?"series":"thread"})`:""}: "${p.text.slice(0,60).replace(/\n/g," ")}…"`,"ok"); }
       changed=true;
@@ -590,6 +702,8 @@ function tick(){
   // 4) clip schedule publishing is handled through posts
   // 5) story series: schedule written parts, write the next ones, start new series
   if(tickStories()) changed=true;
+  // 6) upload upcoming story parts to a connected YouTube channel
+  ytTick();
   if(changed){ save(); render(); }
 }
 
@@ -625,7 +739,7 @@ function postItem(p, compact){
   const label={draft:"Needs review",approved:"Scheduled",posted:"Posted",blocked:"Blocked"}[st]||st;
   return `<div class="item">${badge(p.platform)}<div class="body">
     <div class="meta"><span class="mono">${fmtWhen(p.when)}</span><span>@${esc(acc.handle||"not linked")}</span>
-    <span class="pill ${st}">${label}</span>${p.source==="clip"?'<span class="pill live">Clip</span>':""}${p.source==="inspiration"?'<span class="pill approved">Inspired</span>':""}${p.source==="story"?`<span class="pill live">Story · Part ${p.chapter}</span>`:""}${p.thread&&p.thread.length>1?`<span class="pill draft">${p.format==="long"?`+${p.thread.length-1} follow-ups`:`Thread · ${p.thread.length}`}</span>`:""}${p.format==="video"?'<span class="pill draft">Video</span>':""}${p.example?'<span class="pill ex">Example</span>':""}</div>
+    <span class="pill ${st}">${label}</span>${p.source==="clip"?'<span class="pill live">Clip</span>':""}${p.source==="inspiration"?'<span class="pill approved">Inspired</span>':""}${p.source==="story"?`<span class="pill live">Story · Part ${p.chapter}</span>`:""}${p.thread&&p.thread.length>1?`<span class="pill draft">${p.format==="long"?`+${p.thread.length-1} follow-ups`:`Thread · ${p.thread.length}`}</span>`:""}${p.format==="video"?'<span class="pill draft">Video</span>':""}${p.ytUrl?`<a class="pill posted" href="${esc(p.ytUrl)}" target="_blank" rel="noopener">YouTube ↗</a>`:""}${p.example?'<span class="pill ex">Example</span>':""}</div>
     <p class="text">${esc(compact&&p.text.length>180?p.text.slice(0,180)+"…":p.text)}${tags?`\n<span style="color:var(--accent)">${esc(tags)}</span>`:""}</p>
     ${!compact&&p.thread&&p.thread.length>1?`<details class="thread"><summary>Show all ${p.thread.length} posts</summary><ol>${p.thread.map(x=>`<li>${esc(x)}</li>`).join("")}</ol></details>`:""}
     ${p.note?`<div class="meta" style="color:${p.source==="story"?"var(--muted)":"var(--bad)"}">${esc(p.note)}</div>`:""}
@@ -672,6 +786,7 @@ function vOverview(){
 function vAccounts(){
   return header("Accounts","Link the pages the bot should post to and set how often each one posts.")+
   `<div class="banner info">${ICON.info}<div>Live posting uses each platform's official API through a small server you host (Meta Graph API for Instagram, Facebook and Threads, the X API, TikTok Content Posting API, LinkedIn, YouTube Data API). Until that server is plugged in, linked accounts run in <b>demo mode</b>: everything works here and posts are logged, but nothing is sent out.</div></div>
+  ${ytPanel()}
   <div class="grid3">${Object.keys(PLATFORMS).map(k=>{const a=S.accounts[k];return `<div class="acct ${a.connected?"on":""}">
     <div class="acct-top">${badge(k)}<b>${P(k).name}</b><span class="sp"></span>${a.connected?`<span class="pill ${a.demo?"live":"posted"}">${a.demo?"Demo":"Live"}</span>`:'<span class="pill draft">Not linked</span>'}</div>
     ${a.connected?`<div class="meta" style="font-size:13px">@${esc(a.handle)}</div>
@@ -888,6 +1003,11 @@ const handlers={
   "del-post":(el)=>{ S.posts=S.posts.filter(x=>x.id!==el.dataset.id); },
   dup:(el)=>{ const p=S.posts.find(x=>x.id===el.dataset.id); if(p){ S.posts.push({...p,id:uid(),status:"draft",when:now()+864e5,postedAt:null,example:false}); toast("Copied to tomorrow as a draft."); } },
   "post-now":(el)=>{ const p=S.posts.find(x=>x.id===el.dataset.id); if(!p) return; const a=S.accounts[p.platform];
+    if(p.platform==="youtube"&&a&&a.connected&&!a.demo){
+      if(!ytLive()){ toast("Reconnect your YouTube channel in Accounts first."); return "noop"; }
+      const s=S.stories.series.find(x=>x.id===p.seriesId), ch=s&&s.chapters.find(c=>c.n===p.chapter);
+      if(p.format!=="video"||!ch){ toast("YouTube only takes videos. Story parts upload from Story studio."); return "noop"; }
+      Object.assign(p,{ytFails:0,status:"approved",when:Math.min(p.when,now())}); ytPublish(s,ch,p,true); return "async"; }
     if(!a||!a.connected){ toast("Link this account first."); return; }
     p.status="posted"; p.when=now(); p.postedAt=now(); log(`Posted to ${P(p.platform).name} @${a.handle}${a.demo?" (demo)":""}.`); toast("Posted."); },
   regen:async(el)=>{ const p=S.posts.find(x=>x.id===el.dataset.id); if(!p) return; tmp.busy[p.id]=true; render();
@@ -902,8 +1022,8 @@ const handlers={
   "save-cmd":()=>{ S.brief.command=$("#quickCmd").value.trim(); log("Updated standing instructions."); toast("Instruction saved."); },
   "save-cmd-fill":()=>{ S.brief.command=$("#quickCmd").value.trim(); const n=S.posts.filter(p=>p.status==="draft"&&p.when>now()).length;
     S.posts=S.posts.filter(p=>!(p.status==="draft"&&p.when>now())); log(`Rewriting ${n} drafts with the new instruction.`); fill(); return "async"; },
-  link:(el)=>linkDialog(el.dataset.k),
-  unlink:(el)=>{ const k=el.dataset.k; S.accounts[k].connected=false; log(`Unlinked ${P(k).name}.`,"warn"); },
+  link:(el)=>{ const k=el.dataset.k; if(k==="youtube"&&tmp.yt&&tmp.yt.configured&&tmp.yt.allowed) return handlers["yt-connect"](); linkDialog(k); },
+  unlink:(el)=>{ const k=el.dataset.k; if(k==="youtube"&&ytLive()) return handlers["yt-disconnect"](); S.accounts[k].connected=false; log(`Unlinked ${P(k).name}.`,"warn"); },
   analyze:async()=>{ const d=tmp.inspireDraft; const ex=d.examples.trim();
     if(!d.handle.trim()||ex.length<40){ toast("Add their handle and paste a few of their posts."); return; }
     tmp.busy.analyze=true; render(); let profile;
@@ -1533,10 +1653,10 @@ async function saveBlob(blob,name){
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 }
 let playSeq=0;
-async function playChapter(s,ch,record){
+async function playChapter(s,ch,record,opts={}){
   if(record&&!(window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream)){ toast("This browser can't export video. Use Chrome or Edge on a computer."); return; }
   const AC=window.AudioContext||window.webkitAudioContext;
-  const id=++playSeq; tmp.play={id,stop:false,record}; render();
+  const id=++playSeq; tmp.play={id,stop:false,record,keep:!!opts.keep}; render();
   setPlayMsg(S.stories.settings.images==="mood"?"Preparing…":"Painting scene pictures… (first time can take a minute)");
   try{ await Promise.all([document.fonts.load(`800 60px ${FONT_D}`),document.fonts.load(`500 36px ${FONT_B}`),document.fonts.load(`600 30px ${FONT_M}`)]); }catch(e){}
   const imgs=await loadChapterImages(s,ch,(d,n)=>setPlayMsg(`Pictures ${d} of ${n} ready…`));
@@ -1555,7 +1675,9 @@ async function playChapter(s,ch,record){
   const t0=ac.currentTime+.25; scheduleAudio(ac,master,s,ch,plan,t0);
   Object.assign(tmp.play,{ac,rec});
   if(rec) rec.start(500);
+  let hidden=false;
   const finished=await new Promise(resolve=>{
+    tmp.play.abort=()=>{ hidden=true; resolve(false); };
     const loop=()=>{ const p=tmp.play; if(!p||p.id!==id){ resolve(false); return; }
       const t=ac.currentTime-t0; drawFrame(ctx,s,ch,plan,imgs,Math.max(0,Math.min(t,plan.total-.001)));
       setPlayMsg(`${record?"Recording":"Playing"} ${secs(Math.max(0,t))} / ${secs(plan.total)}${record?" · keep this tab open and visible":""}${missing?` · ${missing} scene${missing>1?"s":""} using mood art`:""}`);
@@ -1565,14 +1687,18 @@ async function playChapter(s,ch,record){
   if(rec){ const stopped=new Promise(r=>rec.onstop=r); try{ rec.stop(); }catch(e){} await stopped; }
   try{ await ac.close(); }catch(e){}
   if(tmp.play&&tmp.play.id===id) tmp.play=null;
+  let out=null;
   if(rec&&finished){
     const type=(mime.split(";")[0])||"video/webm"; const blob=new Blob(chunks,{type});
     const name=`${slug(s.title)}-part-${ch.n}.${type.includes("mp4")?"mp4":"webm"}`;
-    try{ await saveBlob(blob,name); log(`Exported the video for ${s.title} Part ${ch.n} (${(blob.size/1048576).toFixed(1)} MB).`); setPlayMsg(`Saved ${name}`); toast("Video saved."); }
+    if(opts.keep){ out=blob; setPlayMsg(`Video ready (${(blob.size/1048576).toFixed(1)} MB).`); }
+    else try{ await saveBlob(blob,name); log(`Exported the video for ${s.title} Part ${ch.n} (${(blob.size/1048576).toFixed(1)} MB).`); setPlayMsg(`Saved ${name}`); toast("Video saved."); }
     catch(e){ setPlayMsg("Export cancelled."); }
-  } else setPlayMsg(finished?"Preview finished.":"Stopped.");
-  save(); render();
+  } else setPlayMsg(hidden?"Recording stopped because the tab was hidden. Keep the tab visible and try again.":finished?"Preview finished.":"Stopped.");
+  save(); render(); return out;
 }
+// A hidden tab stops drawing frames, which would ruin a recording, so stop it cleanly instead
+document.addEventListener("visibilitychange",()=>{ if(document.hidden&&tmp.play&&tmp.play.record&&tmp.play.abort) tmp.play.abort(); });
 
 /* ================= STORY STUDIO: screens ================= */
 function nsDraft(){
@@ -1677,7 +1803,7 @@ function videoPanel(s,ch){
   <div class="vgrid">
     <div style="display:flex;flex-direction:column;gap:10px;min-width:0"><div class="stage" id="storyStage"></div>
       <div class="mono sub" id="playMsg" aria-live="polite" style="min-height:1.5em;text-align:center">${esc(tmp.playMsg||"")}</div>
-      <div class="toolbar" style="justify-content:center">${tmp.play?`<button class="btn" data-act="vid-stop">Stop</button>`:`<button class="btn primary" data-act="vid-play">▶ Preview with sound</button><button class="btn" data-act="vid-export">Export video</button>`}</div>
+      <div class="toolbar" style="justify-content:center">${tmp.play?`<button class="btn" data-act="vid-stop">Stop</button>`:`<button class="btn primary" data-act="vid-play">▶ Preview with sound</button><button class="btn" data-act="vid-export">Export video</button>${ytButton(s,ch)}`}</div>
       <p class="sub" style="text-align:center">Export records in real time (about ${Math.round(videoPlan(s,ch).total)} seconds). Chrome or Edge on a computer works best.</p></div>
     <div style="min-width:0"><div class="scenes">${ch.scenes.map((sc,i)=>{ const x=tmp.imgCache[imgKey(s,ch,i)]; const src=x&&x.img?x.img.src:"";
       return `<div class="scene"><div class="thumb" style="${src?`background-image:url('${esc(src)}')`:`background:linear-gradient(160deg,${g.pal[1]},${g.pal[0]})`}"><b>${i+1}</b></div>
@@ -1752,7 +1878,19 @@ Object.assign(handlers,{
   "vid-close":()=>{ handlers["vid-stop"](); tmp.storyCh=null; },
   "vid-play":()=>{ const c=currentStory(); if(c) playChapter(c.s,c.ch,false); return "async"; },
   "vid-export":()=>{ const c=currentStory(); if(c) playChapter(c.s,c.ch,true); return "async"; },
-  "vid-stop":()=>{ if(tmp.play) tmp.play.stop=true; }
+  "vid-stop":()=>{ if(tmp.play) tmp.play.stop=true; },
+  "yt-upload":()=>{ const c=currentStory(); if(!c) return "noop";
+    const p=chPosts(c.s,c.ch.n).find(x=>x.platform==="youtube"&&x.status!=="posted"&&!x.ytId);
+    if(p&&p.status!=="approved") p.status="approved";
+    ytPublish(c.s,c.ch,p||null,true); return "async"; },
+  "yt-connect":async()=>{ try{ const r=await ytFetch("api/youtube/connect",{method:"POST"}); const d=await ytJson(r);
+      if(!r.ok||!d.url) throw new Error(d.error||"Couldn't start the YouTube sign-in."); location.href=d.url; }
+    catch(e){ toast(e.message); } return "async"; },
+  "yt-disconnect":()=>{ dialog(`<form><h2>Disconnect YouTube?</h2><p class="sub">The bot stops uploading and the server forgets its access to your channel. Videos already uploaded stay on YouTube.</p>${dlgButtons("Disconnect")}</form>`,async()=>{
+      try{ await ytFetch("api/youtube/disconnect",{method:"POST"}); }catch(e){}
+      S.accounts.youtube.connected=false; log("Disconnected the YouTube channel.","warn"); save(); await ytRefresh(); }); return "noop"; },
+  "yt-key":async()=>{ const v=(($("#ytKeyIn")||{}).value||"").trim(); try{ localStorage.setItem(YT_KEY,v); }catch(e){}
+    await ytRefresh(); toast(tmp.yt&&tmp.yt.allowed?"Key saved.":"That key didn't work."); return "async"; }
 });
 // story form fields (kept in tmp so the form survives re-renders)
 document.addEventListener("input",e=>{ const t=e.target;
@@ -1764,6 +1902,7 @@ document.addEventListener("change",e=>{ const t=e.target;
   if(t.dataset.nsplat){ const a=nsDraft().platforms, k=t.dataset.nsplat; if(t.checked){ if(!a.includes(k)) a.push(k); } else a.splice(a.indexOf(k),1); return; }
   if(t.dataset.sset){ const k=t.dataset.sset, set=S.stories.settings; set[k]=t.type==="checkbox"?t.checked:(k==="ahead"?Number(t.value):t.value);
     if(k==="exclusive") log(t.checked?"Story accounts now post only their story.":"Story accounts post regular posts too."); save(); render(); return; }
+  if(t.dataset.yt){ const k=t.dataset.yt; S.youtube[k]=t.type==="checkbox"?t.checked:t.value; save(); render(); return; }
   if(t.dataset.rot){ const r=S.stories.settings.rotate, k=t.dataset.rot; if(t.checked){ if(!r.includes(k)) r.push(k); } else r.splice(r.indexOf(k),1); save(); return; }
   if(t.dataset.scenefx!=null){ const c=currentStory(); if(c){ c.ch.scenes[Number(t.dataset.scenefx)].sfx=t.value; save(); } return; }
   if(t.dataset.sceneup!=null && t.files&&t.files[0]){ const c=currentStory(); if(!c) return; const i=Number(t.dataset.sceneup);
@@ -1803,7 +1942,7 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("focusout",e=>{ if(e.target.dataset.crit && view==="growth") render(); });
 
-render(); railFoot();
+render(); railFoot(); ytRefresh();
 setInterval(tick, 15000);
 setTimeout(tick, 2000);
 </script>
