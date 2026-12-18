@@ -275,7 +275,7 @@ async function synth(req, res) {
   for await (const c of req) { body += c; if (body.length > 20000) return send(res, 413, { error: "Too large" }); }
   let text, voice, feel;
   try {
-    const b = JSON.parse(body); text = String(b.text || "").replace(/\s+/g, " ").trim().slice(0, 600); voice = String(b.voice || "");
+    const b = JSON.parse(body); text = String(b.text || "").replace(/\s+/g, " ").trim().slice(0, 900); voice = String(b.voice || "");
     feel = delivery(String(b.mood || ""), String(b.beat || ""));
   } catch (_) { return send(res, 400, { error: "Bad request" }); }
   if (!text) return send(res, 400, { error: "Nothing to say." });
