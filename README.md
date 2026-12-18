@@ -9,6 +9,7 @@ A social media autopilot: it writes and schedules posts across 10 platforms, wri
 | `public/index.html` | The whole app in one file. Works on its own. |
 | `server.js` | Optional small server that turns on AI writing (Claude). No packages to install. |
 | `youtube.js` | Used by the server: uploads story videos to your YouTube channel. |
+| `voice.js` | Used by the server: the story narrator's voice (ElevenLabs, OpenAI or Google). |
 | `package.json` | Lets hosts like Render or Railway start the server. |
 | `.env.example` | Where your API key goes. |
 
@@ -41,7 +42,7 @@ Open **Story studio** to run story accounts on autopilot.
 2. **Parts are written ahead.** Each part follows the plan and a running "story so far", opens with a hook, includes an epic quotable line and ends on a cliffhanger. Autopilot keeps 1–5 parts written ahead.
 3. **Each platform gets its own format.**
    - **X and Threads:** a thread of 8–15 posts.
-   - **TikTok, Instagram Reels, YouTube Shorts and Snapchat:** a caption plus a vertical video. Open **Video** on a part to preview it with sound, then **Export video**. Every scene gets an AI picture, the story line types onto the screen, a genre soundtrack plays underneath and each beat gets a sound effect (impact, heartbeat, thunder, riser and more). You can change any line or sound, or drop in your own picture.
+   - **TikTok, Instagram Reels, YouTube Shorts and Snapchat:** a caption plus a vertical video. Open **Video** on a part to preview it with sound, then **Export video**. Every scene gets an AI picture, a genre soundtrack plays underneath and each beat gets a sound effect (impact, heartbeat, thunder, riser and more). You can change any line or sound, or drop in your own picture. See **Cinematic narrated videos** below.
    - **Facebook, Telegram and LinkedIn:** the full text, split into follow-ups when it's too long.
 4. **When a series ends,** a new one starts in the next genre of your rotation (you can turn this off).
 
@@ -54,6 +55,33 @@ Tips:
 Story writing needs the server with your API key (Option B). Without it, the studio still works but writes short template parts. Long parts use larger AI replies, so each part costs a few cents of API usage.
 
 **Pictures:** the server fetches them from the free Pollinations image service (`/api/image`). To use a different image API, set `IMAGE_API_URL` in `.env`, using `{prompt}` and `{seed}` as placeholders, plus `IMAGE_API_TOKEN` if it needs a key. If a picture can't load, that scene uses animated mood art instead, and the video still exports.
+
+## Cinematic narrated videos
+
+Under **Story autopilot**, **Video style** picks how story videos are built:
+
+- **Cinematic** (default) follows the structure that holds viewers on short-form video:
+  1. **Hook (first 3 seconds):** the most shocking line of the part, with a punch-in and a hit. The AI writes it; you can edit it under **Opening hook**.
+  2. **Title card**, then for Part 2 onward a quick **"Previously"** recap.
+  3. **Build-up** scenes, then a **twist** (screen shake and a stinger) and a **cliffhanger** (slow push-in and a riser).
+  4. **Follow card** for the next part.
+
+  Each scene has a beat (Build-up, Twist, Cliffhanger), a **Narrator says** line and an **On screen** line you can edit.
+- **Classic** is the earlier style: the story line types onto the screen over music and effects.
+
+**Narrator voice.** With a voice service set on the server, a narrator reads the hook, recap and every scene, and captions light up word by word (TikTok style). Music and effects duck under the voice, and each scene lasts as long as its narration. Pick the voice under **Narrator**. Add one of these to `.env`, then restart the server:
+
+| Service | `.env` line | Notes |
+| --- | --- | --- |
+| ElevenLabs | `ELEVENLABS_API_KEY=...` | Most natural, emotional storytelling voices. Your own and cloned voices show up in the list. |
+| OpenAI | `OPENAI_API_KEY=...` | Good voices at a low price. Uses `gpt-4o-mini-tts` with storyteller directions. |
+| Google Cloud | `GOOGLE_TTS_API_KEY=...` | Neural2 voices; turn on the Text-to-Speech API for the key's project. |
+
+If you set more than one, ElevenLabs is used first, then OpenAI, then Google. To choose, set `TTS_PROVIDER=elevenlabs`, `openai` or `google`. Optional: `OPENAI_TTS_MODEL` and `ELEVENLABS_MODEL` change the voice model.
+
+A part has about 8–10 short clips (a few hundred words in total), so narration costs a few cents per part or less. Check the service's pricing page. The server keeps recent clips in memory, so previewing and then exporting the same part doesn't pay twice. Without a voice service, cinematic videos still work: the lines appear as captions with no narrator. Narration runs only through your own server (Option B), not in the Claude preview page.
+
+When the app is hosted online, set `APP_KEY` (see the YouTube section) so strangers can't use your voice credits.
 
 ## Automatic YouTube uploads
 
