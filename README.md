@@ -98,14 +98,16 @@ Under **Story autopilot**, **Video style** picks how story videos are built:
   ```
   npm run get-voice
   ```
-  This downloads Piper (about 25 MB) and two voices (about 180 MB) into a `piper` folder, then tests them. Restart the server, and **Ryan** (male) and **Lessac** (female) appear under **Narrator**, marked *(offline)*. To add more voices, name them, for example `npm run get-voice -- en_GB-alan-medium en_US-amy-medium`. Some good storytellers:
+  This downloads Piper (about 25 MB) and two voices (about 180 MB) into a `piper` folder, then tests them. Restart the server, and **Ryan** (male) and **Lessac** (female) appear under **Narrator**, marked *(offline)*. To add more voices, name them, for example `npm run get-voice -- en_US-john-medium en_US-kristin-medium`. Some good storytellers that work with this Piper:
   - `en_US-ryan-high` (male)
   - `en_US-lessac-high` (female)
-  - `en_US-joe-medium` (male)
-  - `en_US-amy-medium` (female)
-  - `en_GB-alan-medium` (British male)
-  - `en_GB-jenny_dioco-medium` (British female)
-  - `en_GB-northern_english_male-medium`
+  - `en_US-john-medium` (male)
+  - `en_US-norman-medium` (male)
+  - `en_US-kristin-medium` (female)
+  - `en_GB-alan-low` (British male)
+  - `en_GB-southern_english_female-low` (British female)
+
+  Some voices on the Piper page were remade for a newer Piper and won't work here; `npm run get-voice` skips those and tells you.
 
   The full list, with samples, is on the Piper voices page (huggingface.co/rhasspy/piper-voices). Each voice lists its licence there.
 - **Your computer's own voices** work with no setup: the voices built into Windows, the macOS voices, or eSpeak on Linux (if it's installed). They sound more robotic than Piper.

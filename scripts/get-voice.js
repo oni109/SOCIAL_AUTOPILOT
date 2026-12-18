@@ -67,6 +67,13 @@ async function getVoice(name) {
   if (fs.existsSync(model) && fs.existsSync(model + ".json")) { console.log(`Voice ${name} is already installed.`); return model; }
   console.log(`Downloading the voice ${name}…`);
   await download(url + ".json", model + ".json", name + " settings");
+  // Some voices were remade for a newer Piper, which this Piper can't read: skip those before the big download
+  const map = JSON.parse(fs.readFileSync(model + ".json", "utf8")).phoneme_id_map || {};
+  if (Object.keys(map).some((k) => [...k].length > 1)) {
+    fs.rmSync(model + ".json", { force: true });
+    console.log(`  Skipped ${name}: it needs a newer Piper. Try another voice from the README list.`);
+    return null;
+  }
   await download(url, model, name);
   return model;
 }
@@ -86,7 +93,7 @@ function test(model) {
     await getPiper();
     const names = process.argv.slice(2).length ? process.argv.slice(2) : DEFAULT_VOICES;
     let last = null;
-    for (const n of names) last = await getVoice(n);
+    for (const n of names) last = (await getVoice(n)) || last;
     if (last && !test(last)) process.exit(1);
     console.log("\nOffline voices are ready. Restart the server (Ctrl+C, then npm start) and pick a voice under");
     console.log("Story studio → Story autopilot → Narrator. Voices marked (offline) run on this computer for free.");

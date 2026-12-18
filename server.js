@@ -108,7 +108,8 @@ async function handleImage(req, res, url) {
   }
 }
 
-http.createServer((req, res) => {
+// One handler for every request: used by the local server below and by Vercel (api/index.js)
+function handler(req, res) {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/api/ai" && req.method === "POST") return handleAi(req, res);
   if (url.pathname === "/api/image" && req.method === "GET") return handleImage(req, res, url);
@@ -123,7 +124,10 @@ http.createServer((req, res) => {
   if (!fs.existsSync(file)) file = path.join(PUBLIC, "index.html");
   res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
   fs.createReadStream(file).pipe(res);
-}).listen(PORT, () => {
+}
+module.exports = { handler };
+
+if (require.main === module) http.createServer(handler).listen(PORT, () => {
   console.log(`Autopilot Social running on http://localhost:${PORT}`);
   if (!API_KEY) console.log("Note: ANTHROPIC_API_KEY not set — the app will use its built-in post templates.");
   if (cloud.configured()) console.log("Cloud autopilot: data syncs with your GitHub repo.");
