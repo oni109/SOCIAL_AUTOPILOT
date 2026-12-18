@@ -94,6 +94,10 @@ const PS_SAY = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Spe
 const ESPEAK_VOICES = [["en-us", "US English: male"], ["en-us+f3", "US English: female"], ["en-gb", "British English: male"], ["en-gb+f3", "British English: female"]];
 
 let local = null; // { at, list: [{ id, name }], engines: { piper, system } }
+// Some voices were remade for a newer Piper (their phonemes have more than one letter); this Piper can't read them
+function piperCanRead(json) {
+  try { return !Object.keys(JSON.parse(fs.readFileSync(json, "utf8")).phoneme_id_map || {}).some((k) => [...k].length > 1); } catch (_) { return false; }
+}
 async function findLocal() {
   if (!OFFLINE) return { list: [], engines: {} };
   if (local && Date.now() - local.at < 10 * 60000) return local;
@@ -104,7 +108,7 @@ async function findLocal() {
       const st = fs.statSync(PIPER_VOICES);
       const files = st.isDirectory() ? fs.readdirSync(PIPER_VOICES).filter((f) => f.endsWith(".onnx")).map((f) => path.join(PIPER_VOICES, f)) : [PIPER_VOICES];
       const rank = (f) => (/-high\.onnx$/.test(f) ? 0 : /-medium\.onnx$/.test(f) ? 1 : 2); // best quality first
-      files.filter((f) => fs.existsSync(f + ".json")).sort((x, y) => rank(x) - rank(y) || x.localeCompare(y))
+      files.filter((f) => fs.existsSync(f + ".json") && piperCanRead(f + ".json")).sort((x, y) => rank(x) - rank(y) || x.localeCompare(y))
         .forEach((f) => list.push({ id: "piper:" + path.basename(f), name: pretty(path.basename(f)) + " (offline)" }));
       if (list.length) engines.piper = true;
     }
