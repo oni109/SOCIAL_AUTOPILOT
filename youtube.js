@@ -23,8 +23,12 @@ let access = { token: "", exp: 0 };
 const states = new Map(); // OAuth state -> { exp, redirect }
 const sessions = new Map(); // upload id -> { url, exp, size, mime, publishAt, privacy }
 
+// YOUTUBE_TOKEN (used by the cloud autopilot) holds the contents of .youtube-token.json, or just the refresh token.
 function loadToken() {
-  try { const t = JSON.parse(fs.readFileSync(TOKEN_FILE, "utf8")); return t && t.refresh_token ? t : null; } catch (_) { return null; }
+  try { const t = JSON.parse(fs.readFileSync(TOKEN_FILE, "utf8")); if (t && t.refresh_token) return t; } catch (_) {}
+  const env = (process.env.YOUTUBE_TOKEN || "").trim();
+  if (!env) return null;
+  try { const t = JSON.parse(env); return t && t.refresh_token ? t : null; } catch (_) { return { refresh_token: env }; }
 }
 function storeToken(t) {
   saved = t; access = { token: "", exp: 0 };
