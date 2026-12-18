@@ -59,30 +59,46 @@ async function voices() {
 // Each scene says how it feels (its mood, and its beat: hook, build, twist, cliff or end).
 // rate: speaking speed (1 = normal). pause: seconds of silence between sentences.
 // tone: how an expressive online voice should sound. pitch: semitones for Google voices.
+// How each mood is read. A storyteller holding a crowd keeps the pace up and lets punctuation do the
+// pausing: pause is the silence between sentences, rate the speed (1 is normal).
 const FEEL = {
-  eerie: { rate: 0.88, pause: 0.5, tone: "hushed, slow and eerie, as if sharing a secret in the dark", pitch: -1.5 },
-  dark: { rate: 0.9, pause: 0.45, tone: "low, grave and ominous", pitch: -2 },
-  tense: { rate: 1.04, pause: 0.3, tone: "tense and urgent, holding your breath", pitch: 0 },
-  mysterious: { rate: 0.93, pause: 0.42, tone: "curious and mysterious, drawing the listener in", pitch: -0.5 },
-  sad: { rate: 0.86, pause: 0.55, tone: "soft, heavy and heartbroken", pitch: -1 },
-  romantic: { rate: 0.92, pause: 0.42, tone: "warm, tender and intimate", pitch: 0.5 },
-  hopeful: { rate: 0.98, pause: 0.35, tone: "warm and rising with hope", pitch: 1 },
-  epic: { rate: 0.95, pause: 0.4, tone: "grand, powerful and stirring", pitch: -0.5 },
-  action: { rate: 1.12, pause: 0.2, tone: "fast, breathless and intense", pitch: 0.5 },
-  calm: { rate: 0.97, pause: 0.35, tone: "calm and clear", pitch: 0 },
-  funny: { rate: 1.05, pause: 0.3, tone: "playful, light and amused", pitch: 1.5 },
+  eerie: { rate: 0.95, pause: 0.3, tone: "hushed and eerie, like telling a ghost story to a crowd that's leaning in", pitch: -1.5 },
+  dark: { rate: 0.96, pause: 0.28, tone: "low, grave and ominous, every word heavy", pitch: -2 },
+  tense: { rate: 1.06, pause: 0.18, tone: "tense and urgent, pulling the crowd to the edge of their seats", pitch: 0 },
+  mysterious: { rate: 0.98, pause: 0.24, tone: "curious and mysterious, drawing the listeners in", pitch: -0.5 },
+  sad: { rate: 0.94, pause: 0.32, tone: "soft and heartbroken, letting the crowd feel the loss", pitch: -1 },
+  romantic: { rate: 0.97, pause: 0.24, tone: "warm, tender and intimate", pitch: 0.5 },
+  hopeful: { rate: 1.03, pause: 0.2, tone: "warm and rising with hope", pitch: 1 },
+  epic: { rate: 1.0, pause: 0.22, tone: "grand, powerful and stirring, like a storyteller at a big gathering", pitch: -0.5 },
+  action: { rate: 1.13, pause: 0.12, tone: "fast, breathless and thrilling", pitch: 0.5 },
+  calm: { rate: 1.03, pause: 0.2, tone: "clear, warm and engaging", pitch: 0 },
+  funny: { rate: 1.07, pause: 0.18, tone: "playful, lively and amused", pitch: 1.5 },
 };
 const BEAT_FEEL = {
-  hook: { rate: 1.04, pause: 0.3, tone: "a gripping opening line that makes people stop scrolling" },
-  twist: { rate: 0.88, pause: 0.65, tone: "slow and shocked, letting the reveal land, with a pause before the key words" },
-  cliff: { rate: 0.85, pause: 0.7, tone: "slow, suspenseful and chilling, leaving the listener desperate for more" },
-  end: { rate: 1, pause: 0.3, tone: "friendly and inviting" },
+  hook: { rate: 1.06, pause: 0.18, tone: "a gripping, energetic opening that makes everyone stop and listen" },
+  twist: { rate: 0.94, pause: 0.4, tone: "shocked, letting the reveal land, with a short pause before the key words" },
+  cliff: { rate: 0.93, pause: 0.42, tone: "suspenseful and chilling, leaving the crowd desperate for more" },
+  end: { rate: 1.04, pause: 0.2, tone: "friendly, upbeat and inviting" },
 };
 function delivery(mood, beat) {
   const m = FEEL[mood] || FEEL.tense, b = BEAT_FEEL[beat];
   if (!b) return { ...m, beat: beat || "" };
   // the beat sets the pace; the mood still colours the tone
   return { rate: beat === "hook" || beat === "end" ? b.rate : Math.min(b.rate, m.rate), pause: Math.max(b.pause, beat === "end" ? 0 : m.pause), tone: beat === "end" ? b.tone : m.tone + "; " + b.tone, pitch: m.pitch, beat };
+}
+// Offline voices skip "…" and some symbols, so turn them into punctuation they do pause on
+function speechText(t) {
+  return String(t)
+    .replace(/[*_#~^<>{}\[\]|\\]/g, " ")
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "")
+    .replace(/[“”«»„]/g, '"').replace(/[‘’‚]/g, "'")
+    .replace(/\.{3,}|…+/g, "…")
+    .replace(/\s*…\s*(?=["')]*\s*$|["')])/g, ".")   // trailing off at the end of a line or a quote: a full stop
+    .replace(/\s*…\s*/g, ", ")                       // a dramatic pause mid-line: the voice pauses on a comma
+    .replace(/\s*[—–]\s*|\s+-\s+/g, ", ")          // dashes: a short pause
+    .replace(/([,!?;:])(?=[A-Za-z])/g, "$1 ").replace(/([a-z]{2})\.(?=[A-Z])/g, "$1. ")  // missing space after punctuation
+    .replace(/\s+([,.!?;:])/g, "$1").replace(/,\s*(?=[,.!?;:])/g, "").replace(/^[,\s]+/, "")
+    .replace(/\s+/g, " ").trim();
 }
 const feelKey = (f) => [f.rate, f.pause, f.pitch, f.beat].join(",");
 
@@ -172,7 +188,7 @@ async function speakLocal(text, voice, feel) {
       const name = voice.slice(6), dir = fs.statSync(PIPER_VOICES).isDirectory() ? PIPER_VOICES : path.dirname(PIPER_VOICES);
       const model = path.join(dir, path.basename(name));
       // length_scale > 1 is slower; noise settings a little above Piper's defaults give livelier, less flat speech
-      r = await run(PIPER, ["--model", model, "--output_file", out, "--sentence_silence", String(feel.pause), "--length_scale", (1 / feel.rate).toFixed(3), "--noise_scale", "0.75", "--noise_w", "0.9"], { input: text });
+      r = await run(PIPER, ["--model", model, "--output_file", out, "--sentence_silence", String(feel.pause), "--length_scale", (1 / feel.rate).toFixed(3), "--noise_scale", "0.8", "--noise_w", "0.9"], { input: text });
     } else if (process.platform === "win32") {
       const inp = tmpFile(".txt"); cleanup.push(inp); fs.writeFileSync(inp, text, "utf8");
       r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", PS_SAY], { env: { TTS_IN: inp, TTS_OUT: out, TTS_VOICE: voice.slice(4), TTS_RATE: String(Math.round((feel.rate - 1) * 10)) } });
@@ -209,7 +225,7 @@ const send = (res, code, obj) => { res.writeHead(code, { "Content-Type": "applic
 async function speak(text, voice, feel) {
   if (PROVIDER === "openai") {
     const body = { model: OPENAI_MODEL, voice, input: text, response_format: "mp3" };
-    if (/gpt-4o/.test(OPENAI_MODEL)) body.instructions = `You narrate short, gripping story videos like a skilled storyteller who feels every word. For this line, sound ${feel.tone}. Let pauses breathe at "…" and before the key words.`;
+    if (/gpt-4o/.test(OPENAI_MODEL)) body.instructions = `You are a gifted storyteller telling a gripping story to a live crowd, with energy, emotion and enthusiasm, so everyone hangs on every word. For this line, sound ${feel.tone}. Follow the punctuation: brief pauses at commas, a real breath at "…", rising questions, punch on exclamations. Keep the pace lively; never drag.`;
     else body.speed = feel.rate;
     const r = await fetch("https://api.openai.com/v1/audio/speech", {
       method: "POST", headers: { Authorization: "Bearer " + KEYS.openai, "Content-Type": "application/json" },
@@ -269,7 +285,7 @@ async function synth(req, res) {
   const key = crypto.createHash("sha1").update((isLocal(voice) ? "local" : PROVIDER) + "|" + voice + "|" + feelKey(feel) + "|" + text).digest("hex");
   try {
     let out = cache.get(key);
-    if (!out) { out = isLocal(voice) ? await speakLocal(text, voice, feel) : await speak(text, voice, feel); remember(key, out); }
+    if (!out) { out = isLocal(voice) ? await speakLocal(speechText(text), voice, feel) : await speak(text, voice, feel); remember(key, out); }
     res.writeHead(200, { "Content-Type": out.type, "Content-Length": out.buf.length, "Cache-Control": "private, max-age=86400" });
     res.end(out.buf);
   } catch (e) {
@@ -295,4 +311,4 @@ async function describe() {
     : "Note: story narration is off. Run npm run get-voice for a free offline voice, or add a voice service key (see README).";
 }
 
-module.exports = { route, provider: () => NAMES[PROVIDER] || "", describe };
+module.exports = { speechText, route, provider: () => NAMES[PROVIDER] || "", describe };
