@@ -96,6 +96,16 @@ Under **Story autopilot**, **Video style** picks how story videos are built:
 
 **Emotional narration.** Each scene has a mood (eerie, tense, sad, action and so on) and a beat, and the narrator follows them. It's hushed and slow on eerie or sad scenes, quicker in action, and holds longer pauses before the twist and the cliffhanger. Offline voices change pace and pauses. Online voices also change tone: OpenAI gets a direction for each line, ElevenLabs reads more expressively on dramatic beats, and Google changes pitch. Change a scene's mood in the Video panel to change how it's read.
 
+## Book studio: write a full novel
+
+Open **Book studio**, describe your story's background (a few lines or pages of notes), choose the number of chapters (3 to 150), the chapter length (about 1,500 to 6,000 words), the genre, setting, point of view, tense, audience, language and characters, and press **Plan my book**. The bot plans the whole novel: title, back-cover blurb, characters with their arcs, the story in acts and a chapter-by-chapter outline. Read the plan, change any chapter with **Edit plan**, then press **Write the whole book**.
+
+Every chapter is written in full, in sections of about 2,000 words. Before each one the bot is given the plan, a summary of every earlier chapter, running continuity notes (names, places, secrets and who knows what) and the last lines written, so the story stays consistent from the first page to the last. You can stop at any time and press **Keep writing to the end** later, read chapters as they finish, or rewrite any chapter.
+
+Download the book as **Word**, **PDF** (print, then Save as PDF), **eBook (EPUB)** for Kindle, Google Play Books and Apple Books, or **Text**.
+
+Book writing needs AI (the free Gemini key works). Keep the tab open while it writes: each chapter takes about 1 to 3 minutes. Free AI keys have a daily limit, so a very long book may need to be finished over more than one day; press **Keep writing to the end** to carry on. Books are kept in the browser you wrote them in, so export them when they're done.
+
 **Storyteller narration.** The narrator reads like a storyteller holding a crowd: lively pace, short breaths at commas and dashes, a real pause at "…", and only a brief beat between scenes (a little longer before a twist or the cliffhanger). Silence the voices add at the start and end of each line is trimmed, so the story flows. Parts are written for the ear, in full sentences with clear punctuation.
 
 **Video length.** Under **Story autopilot**, **Video length** sets how long each part's video runs: 1½ to 2 minutes (5 to 6 scenes), about 3 minutes (7 to 8, the default) or about 4 minutes (9 to 10). Each scene is narrated at length (40 to 85 words) from the story itself, so fewer pictures are needed. No part runs under a minute: if the narration is short, each scene is held a little longer. It applies to parts written after you change it. Every scene gets its own picture, and the free picture service makes about one a minute, so a long part's first play takes a while.

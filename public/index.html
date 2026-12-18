@@ -236,6 +236,7 @@ const VIEWS = [
   ["autopilot","Autopilot brief",'<path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4"/><circle cx="12" cy="12" r="3"/>'],
   ["queue","Post queue",'<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>'],
   ["stories","Story studio",'<path d="M2 4h7a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H2z"/><path d="M22 4h-7a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h8z"/>'],
+  ["books","Book studio",'<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/><path d="M9 7h7M9 11h5"/>'],
   ["inspire","Style inspiration",'<path d="M12 3l2.6 5.6L20 9.3l-4 4 1 5.7-5-2.8-5 2.8 1-5.7-4-4 5.4-.7z"/>'],
   ["growth","Growth",'<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'],
   ["clips","Clip studio",'<rect x="2" y="5" width="15" height="14" rx="2"/><path d="M17 10l5-3v10l-5-3"/>']
@@ -360,6 +361,7 @@ function exampleSeries(){
   return s;
 }
 function migrate(){
+  if(!Array.isArray(S.books)) S.books=[];
   if(!S.youtube) S.youtube={auto:true, privacy:"public", synthetic:true, kids:false};
   if(!S.cloud) S.cloud={on:false, lastRun:0, tz:""};
   if(S.createOnly===undefined) S.createOnly=false; // true: the bot writes and makes, you post
@@ -446,6 +448,8 @@ function save(){
     if(dbDoc){ try{ await dbDoc.set({json, savedAt:now()}); }catch(e){ console.warn("db save failed",e); } }
   },800);
 }
+// Save at once when the page closes, so a change made in the last moment isn't lost
+addEventListener("pagehide",()=>{ if(!RUNNER){ clearTimeout(saveTimer); try{ lsSet(JSON.stringify(S)); }catch(e){} } });
 function adopt(json){ try{ const d=JSON.parse(json); if(d && d.v===1){ S=d; migrate(); return true; } }catch(e){} return false; }
 (function bootLocal(){ if(RUNNER) return; const l=lsGet(); if(l) adopt(l); })();
 (async function bootDb(){
@@ -916,7 +920,7 @@ function header(title, sub){
 }
 function render(){
   renderNav();
-  const v={overview:vOverview,accounts:vAccounts,autopilot:vBrief,queue:vQueue,stories:vStories,inspire:vInspire,growth:vGrowth,clips:vClips}[view]||vOverview;
+  const v={overview:vOverview,accounts:vAccounts,autopilot:vBrief,queue:vQueue,stories:vStories,books:vBooks,inspire:vInspire,growth:vGrowth,clips:vClips}[view]||vOverview;
   const focusId=document.activeElement&&document.activeElement.id;
   $("#view").innerHTML=v();
   if(focusId){ const el=document.getElementById(focusId); if(el && el.tagName!=="BUTTON") el.focus(); }
@@ -2443,7 +2447,7 @@ Object.assign(handlers,{
 document.addEventListener("input",e=>{ const t=e.target;
   if(t.dataset.ns && t.tagName!=="SELECT"){ nsDraft()[t.dataset.ns]=t.value; }
   if(t.dataset.scenetxt!=null){ const c=currentStory(); if(c){ c.ch.scenes[Number(t.dataset.scenetxt)].onScreen=t.value.slice(0,160); save(); } }
-  if(t.dataset.scenenar!=null){ const c=currentStory(); if(c){ c.ch.scenes[Number(t.dataset.scenenar)].narration=t.value.slice(0,320); save(); } }
+  if(t.dataset.scenenar!=null){ const c=currentStory(); if(c){ c.ch.scenes[Number(t.dataset.scenenar)].narration=t.value.slice(0,800); save(); } }
   if(t.dataset.hook!=null){ const c=currentStory(); if(c){ c.ch.hook=t.value.slice(0,140); save(); } }
   if(t.dataset.recap!=null){ const c=currentStory(); if(c){ c.ch.recap=t.value.slice(0,200); save(); } }
 });
@@ -2542,6 +2546,307 @@ handlers["cap-copy"]=async()=>{ const el=$("#cap_text"); if(!el) return "noop"; 
   try{ await navigator.clipboard.writeText(el.value); ok=true; }catch(e){ try{ el.focus(); el.select(); ok=document.execCommand("copy"); }catch(_){} }
   toast(ok?"Caption copied.":"Select the caption and press Ctrl+C to copy it."); return "noop"; };
 handlers["ch-saved"]=(el)=>{ const {s,ch}=findCh(el); if(!ch) return; ch.savedAt=ch.savedAt?null:now(); toast(ch.savedAt?`Part ${ch.n} marked as saved.`:`Part ${ch.n} is no longer marked as saved.`); };
+/* ================= BOOK STUDIO: full novels, planned and written chapter by chapter ================= */
+const BOOK_LENS={1500:"About 1,500 words (5 pages)",2500:"About 2,500 words (8 pages)",4000:"About 4,000 words (13 pages)",6000:"About 6,000 words (20 pages)"};
+const BOOK_POV={third:"Third person, following the main character",first:"First person, told by the main character",multi:"Third person, moving between main characters",omni:"Third person, all-knowing narrator"};
+const BOOK_GENRES=Object.assign(Object.fromEntries(Object.keys(GENRES).map(k=>[k,G(k).name])),{literary:"Literary fiction",ya:"Young adult",children:"Children's book",inspirational:"Inspirational and faith"});
+const PAGE_WORDS=300, SECTION_WORDS=2000, OUTLINE_BATCH=20;
+const bookPages=w=>Math.max(1,Math.round(w/PAGE_WORDS));
+
+// Chapter text can run to hundreds of thousands of words, so it lives in IndexedDB, not in the saved state
+const BookDB=(()=>{ let p=null; const mem=new Map();
+  const open=()=>p||(p=new Promise(res=>{ try{ const r=indexedDB.open("autopilot-books",1); r.onupgradeneeded=()=>r.result.createObjectStore("text"); r.onsuccess=()=>res(r.result); r.onerror=()=>res(null); }catch(e){ res(null); } }));
+  const run=async(mode,fn)=>{ const db=await open(); if(!db) return fn(null);
+    return new Promise((res,rej)=>{ const t=db.transaction("text",mode), req=fn(t.objectStore("text")); t.oncomplete=()=>res(req&&req.result); t.onerror=()=>rej(t.error); }); };
+  return { get:k=>run("readonly",st=>st?st.get(k):{result:mem.get(k)}).then(v=>v||""),
+    set:(k,v)=>run("readwrite",st=>st?st.put(v,k):(mem.set(k,v),null)),
+    del:k=>run("readwrite",st=>st?st.delete(k):(mem.delete(k),null)) }; })();
+const bookKey=(b,n)=>b.id+":"+n;
+
+function bookDraft(){ if(!tmp.bd) tmp.bd={title:"",idea:"",genre:"drama",setting:"Lagos, Nigeria",chapters:20,words:2500,pov:"third",tense:"past",rating:"teen",language:S.brief.language||"English",style:"",author:"",castBg:"setting",castLead:"any",castAges:"any"}; return tmp.bd; }
+const bookWords=b=>Object.values(b.chapters||{}).reduce((a,c)=>a+(c.words||0),0);
+const bookDone=b=>Object.keys(b.chapters||{}).length;
+const bookNext=b=>{ for(let n=1;n<=b.total;n++) if(!(b.chapters||{})[n]) return n; return 0; };
+const bookRunning=b=>tmp.bookRun&&tmp.bookRun.id===b.id;
+function bookCtl(b){ return `${BOOK_GENRES[b.genre]||"Fiction"}. Setting: ${b.setting||"your choice"}. Point of view: ${BOOK_POV[b.pov]}. Tense: ${b.tense}. Audience: ${RATINGS[b.rating]}. Language: ${b.language}.`; }
+
+/* ---- prompts ---- */
+function bookPlanPrompt(b){
+  const cast=castText(b);
+  return `You are an award-winning novelist and a sharp developmental editor. Plan an ORIGINAL full-length novel from the author's story background below. Never reuse existing books, films or famous characters.
+
+AUTHOR'S STORY BACKGROUND
+${b.idea}
+
+${b.titleWish?`Working title from the author: ${b.titleWish}\n`:""}${bookCtl(b)}
+${cast?`Cast: ${cast}\n`:""}${b.styleWish?`Style the author wants: ${b.styleWish}\n`:""}Length: ${b.total} chapters of about ${b.words} words each (about ${(b.total*b.words).toLocaleString()} words, ${bookPages(b.total*b.words)} pages).
+
+Build a real novel, not a summary: a gripping central question; a main character with a clear want, a hidden wound and a real change by the end; a formidable opposing force with understandable motives; 2 or 3 subplots that tie back in; rising stakes, a midpoint reversal, a darkest moment, a climax and an earned ending; foreshadowing that pays off. Every chapter must move the story forward and end on a turn, a reveal or a question. Vary the pace: action, quiet character moments, humour where it fits.
+
+Reply with only JSON:
+{"title":"the book's title","subtitle":"short subtitle or empty","logline":"one gripping sentence","blurb":"back-cover blurb, 120 to 180 words","world":"3 to 5 sentences on the setting, its rules, sounds and textures","themes":["theme"],"style":"one paragraph voice and style guide for the whole book: narrative voice, sentence rhythm, how dialogue sounds, level of description","characters":[{"name":"","role":"","age":"","look":"","personality":"","want":"","wound":"","arc":"how they change"}],"acts":[{"name":"","chapters":"1-6","summary":"3 to 4 sentences"}],"outline":[{"n":1,"title":"chapter title","summary":"4 to 6 sentences: who, where, what happens step by step, the turn, and the closing hook"}]}
+Give 5 to 12 characters, 3 to 5 acts that together cover chapters 1 to ${b.total}, and outline chapters 1 to ${Math.min(b.total,OUTLINE_BATCH)} only.`;
+}
+function bookBible(b){
+  return `BOOK: "${b.title}"${b.subtitle?`: ${b.subtitle}`:""}
+Logline: ${b.logline}
+${bookCtl(b)}
+World: ${b.world}
+Themes: ${(b.themes||[]).join(", ")}
+Style guide: ${b.style}
+Characters:
+${(b.characters||[]).map(c=>`- ${c.name} (${c.role}${c.age?", "+c.age:""}): ${c.personality}. Looks: ${c.look}. Wants: ${c.want}. Wound: ${c.wound}. Arc: ${c.arc}`).join("\n")}
+Acts:
+${(b.acts||[]).map(a=>`- ${a.name} (chapters ${a.chapters}): ${a.summary}`).join("\n")}`;
+}
+function bookOutlinePrompt(b,from,to){
+  return `You are planning a novel. Continue its chapter outline.
+
+${bookBible(b)}
+
+OUTLINE SO FAR
+${b.outline.map(o=>`${o.n}. ${o.title}: ${clip(o.summary,b.outline.length>40?220:420)}`).join("\n")}
+
+Outline chapters ${from} to ${to} of ${b.total}, following the acts. Keep every thread consistent, raise the stakes, and ${to>=b.total?"bring the book to its climax and a satisfying final chapter":"keep the central question open"}.
+Reply with only JSON: {"outline":[{"n":${from},"title":"","summary":"4 to 6 sentences: who, where, what happens step by step, the turn, and the closing hook"}]}`;
+}
+// Earlier chapters as a compact memory: recent ones in full, older ones shortened so long books still fit
+function bookSoFar(b,n){
+  const done=[]; for(let i=1;i<n;i++){ const c=b.chapters[i]; if(c) done.push([i,c]); }
+  return done.map(([i,c])=>`Ch ${i}, ${c.title}: ${n-i<=8?c.summary:clip(sentences(c.summary||"")[0]||c.summary||"",n-i<=25?260:160)}`).join("\n")||"Nothing yet: this is the opening chapter.";
+}
+function bookSectionPrompt(b,n,k,m,tail){
+  const o=b.outline.find(x=>x.n===n)||{title:`Chapter ${n}`,summary:"Advance the story."};
+  const nexts=b.outline.filter(x=>x.n>n&&x.n<=n+2);
+  const target=Math.round(b.words/m), last=k===m;
+  return `You are writing a published-quality novel, one section at a time.
+
+${bookBible(b)}
+
+STORY SO FAR
+${bookSoFar(b,n)}
+
+CONTINUITY NOTES (facts you must keep straight)
+${b.memory||"None yet."}
+
+CHAPTER ${n} OF ${b.total}: "${o.title}"
+Plan: ${o.summary}
+${nexts.length?`Coming later (set up, do not reach): ${nexts.map(x=>`Ch ${x.n}: ${clip(x.summary,240)}`).join(" | ")}`:"This is the FINAL chapter: resolve the central question and every thread, and end on an unforgettable last line."}
+
+${m>1?`Write SECTION ${k} OF ${m} of this chapter only, about ${target} words. ${k===1?"Open the chapter.":"Continue seamlessly from exactly where the text below stops. Do not repeat, recap or summarise it."} ${last?"Complete the chapter's plan and end on its closing hook.":`Cover roughly the ${k===1?"first":"next"} ${Math.round(100/m)}% of the plan and stop at a natural scene break. Do not end the chapter.`}`:`Write the whole chapter, about ${b.words} words.`}
+${tail?`\n${k===1?`THE LAST LINES OF CHAPTER ${n-1}`:"THE CHAPTER SO FAR ENDS WITH"}\n…${tail}\n`:""}
+CRAFT RULES
+- Write like a real novelist, not an AI: concrete sensory detail, specific names and places, natural dialogue with contractions and the way people really talk in this setting, inner thoughts and feelings, and characters who act on their own wants.
+- Play every scene out moment by moment: what the characters see, hear, say, decide and why. Never summarise a key moment in a line.
+- Correct grammar and careful punctuation: full sentences, dialogue in double quotes with punctuation inside the quotes, a new paragraph for each new speaker, em dashes for interruptions, "…" only for a trailing voice.
+- Vary sentence and paragraph length to control the pace. Short paragraphs in tense moments.
+- Avoid AI clichés: "little did they know", "a testament to", "the air was thick with", "a chill ran down", "in that moment", "suddenly everything changed", "let out a breath they didn't know they were holding".
+- Stay consistent with the continuity notes, the characters and everything that already happened.
+- Plain prose only: no chapter heading, no title, no notes, no lists, no markdown, no asterisks.
+- Rating: ${RATINGS[b.rating]}. Language: ${b.language}.
+
+Reply with only JSON: {"text":"the prose, paragraphs separated by \\n\\n"${last?`,"summary":"100 to 150 words: what happened in this whole chapter, with names, decisions, reveals and where each main character ends up","memory":"the updated continuity notes for the whole book so far, under 400 words: established facts (names, places, relationships, injuries, objects, money, secrets and who knows them), open threads, and the timeline"`:""}}`;
+}
+
+/* ---- AI with patience: free AI tiers limit requests per minute, so wait and retry ---- */
+async function bookAi(prompt,maxTokens,check){
+  let last=null;
+  for(let tryN=0;tryN<5;tryN++){
+    if(tmp.bookRun&&tmp.bookRun.stop) throw {code:"stopped"};
+    try{ const r=await ai(prompt,"default",{maxTokens:Math.min(16000,maxTokens)}); if(check(r)) return r; last={code:"bad_reply"}; }
+    catch(e){ last=e; if(e&&(e.code==="unavailable"||e.code==="not_granted")&&tryN>=1) break; }
+    const wait=last&&last.code==="rate_limited"?30+tryN*30:6+tryN*6;
+    for(let s=wait;s>0;s--){ if(tmp.bookRun&&tmp.bookRun.stop) throw {code:"stopped"}; bookMsg(`AI is busy, trying again in ${s} s…`); await new Promise(r=>setTimeout(r,1000)); }
+  }
+  throw last||{code:"unavailable"};
+}
+function bookMsg(m){ if(tmp.bookRun) tmp.bookRun.msg=m; const el=$("#bookMsg"); if(el) el.textContent=m; }
+function bookErr(e){ return e&&e.code==="stopped"?"Stopped.":e&&(e.code==="unavailable"||e.code==="not_granted")?"Book writing needs AI. Add a free Gemini key (GEMINI_API_KEY) to your .env file, or on Vercel, then restart the bot.":e&&e.code==="rate_limited"?"The AI is busy or out of free requests for now. Try again in a few minutes.":"The AI reply was incomplete. Try again."; }
+// Drop a heading the AI may add ("Chapter 3: The Fall"), but never a real opening sentence
+const cleanProse=t=>{ let x=String(t||"").replace(/\r/g,"").trim(); const first=x.split("\n")[0];
+  if(first.length<=80&&/^(#+\s*)?(chapter|ch\.)\s+[\w-]+/i.test(first)&&!/[“"]/.test(first)&&!/[.!?]["”]?\s*\S/.test(first.replace(/^[^:]*:/,""))) x=x.slice(first.length);
+  return x.replace(/\*\*?|__/g,"").replace(/^#+\s*/gm,"").replace(/\n{3,}/g,"\n\n").trim(); };
+
+/* ---- planning ---- */
+async function bookPlanRest(b){
+  while(b.outline.length<b.total){
+    const from=b.outline.length+1, to=Math.min(b.total,from+OUTLINE_BATCH-1);
+    bookMsg(`Planning chapters ${from} to ${to} of ${b.total}…`);
+    const r=await bookAi(bookOutlinePrompt(b,from,to),Math.min(16000,1200+(to-from+1)*260),x=>x&&Array.isArray(x.outline)&&x.outline.length);
+    const add=r.outline.map((o,i)=>({n:from+i,title:clip(String(o.title||`Chapter ${from+i}`),90),summary:String(o.summary||"")})).slice(0,to-from+1);
+    b.outline=b.outline.concat(add); save(); render();
+  }
+  b.status="ready"; save();
+}
+async function createBook(d){
+  if(tmp.bookRun) { toast("Wait for the current book task to finish."); return; }
+  if(String(d.idea||"").trim().length<20){ toast("Describe your story background in a sentence or two first."); return; }
+  const b={id:"book_"+uid(),createdAt:now(),idea:d.idea.trim(),titleWish:d.title.trim(),genre:d.genre,setting:d.setting.trim(),total:Math.max(3,Math.min(150,Number(d.chapters)||20)),words:Number(d.words)||2500,pov:d.pov,tense:d.tense,rating:d.rating,language:d.language,styleWish:d.style.trim(),author:d.author.trim(),cast:{bg:d.castBg,lead:d.castLead,ages:d.castAges},
+    title:d.title.trim()||"Untitled book",status:"planning",outline:[],chapters:{},memory:""};
+  tmp.bookRun={id:b.id,stop:false,msg:"Planning your book: title, characters, acts and chapter outline…"}; render();
+  try{
+    const r=await bookAi(bookPlanPrompt(b),Math.min(16000,4000+Math.min(b.total,OUTLINE_BATCH)*260),x=>x&&x.title&&Array.isArray(x.outline)&&x.outline.length);
+    Object.assign(b,{title:clip(String(r.title),90),subtitle:clip(String(r.subtitle||""),120),logline:String(r.logline||""),blurb:String(r.blurb||""),world:String(r.world||""),themes:(r.themes||[]).map(String).slice(0,6),style:String(r.style||""),
+      characters:(r.characters||[]).slice(0,14).map(c=>({name:String(c.name||""),role:String(c.role||""),age:String(c.age||""),look:String(c.look||""),personality:String(c.personality||""),want:String(c.want||""),wound:String(c.wound||""),arc:String(c.arc||"")})),
+      acts:(r.acts||[]).slice(0,6).map(a=>({name:String(a.name||""),chapters:String(a.chapters||""),summary:String(a.summary||"")})),
+      outline:r.outline.slice(0,Math.min(b.total,OUTLINE_BATCH)).map((o,i)=>({n:i+1,title:clip(String(o.title||`Chapter ${i+1}`),90),summary:String(o.summary||"")}))});
+    S.books.unshift(b); tmp.bookOpen=b.id; tmp.bd=null; save(); render();
+    await bookPlanRest(b);
+    log(`Planned the book “${b.title}”: ${b.total} chapters.`,"ok"); toast("Your book is planned. Read the outline, then press Write the whole book.");
+  }catch(e){ if(S.books.includes(b)){ b.err=bookErr(e); save(); } toast(bookErr(e)); }
+  finally{ tmp.bookRun=null; save(); render(); }
+}
+
+/* ---- writing ---- */
+async function writeBookChapter(b,n){
+  const m=Math.max(1,Math.round(b.words/SECTION_WORDS)); let text="";
+  const prev=n>1?await BookDB.get(bookKey(b,n-1)):"";
+  let res=null;
+  for(let k=1;k<=m;k++){
+    bookMsg(`Writing Chapter ${n} of ${b.total}${m>1?`, section ${k} of ${m}`:""}…`);
+    const tail=k===1?(prev?prev.slice(-2500):""):text.slice(-3000);
+    const want=Math.round(b.words/m), last=k===m;
+    res=await bookAi(bookSectionPrompt(b,n,k,m,tail),Math.round(want*1.7)+1500,x=>x&&typeof x.text==="string"&&wordCount(x.text)>Math.min(250,want*.3)&&(!last||x.summary));
+    text+=(text?"\n\n":"")+cleanProse(res.text);
+  }
+  await BookDB.set(bookKey(b,n),text);
+  const o=b.outline.find(x=>x.n===n)||{};
+  b.chapters[n]={title:o.title||`Chapter ${n}`,words:wordCount(text),summary:String(res.summary||o.summary||""),at:now()};
+  if(res.memory) b.memory=clip(String(res.memory),3200);
+  delete b.err; save();
+  return text;
+}
+async function runBook(b,mode,n){
+  if(tmp.bookRun){ toast("A book task is already running."); return; }
+  tmp.bookRun={id:b.id,stop:false,msg:"Starting…"}; render();
+  let lock=null; try{ lock=navigator.wakeLock?await navigator.wakeLock.request("screen"):null; }catch(e){}
+  try{
+    if(b.outline.length<b.total) await bookPlanRest(b);
+    if(mode==="one") { await writeBookChapter(b,n||bookNext(b)); toast(`Chapter ${n||""} written.`.replace("  "," ")); }
+    else { let c; while(!tmp.bookRun.stop&&(c=bookNext(b))){ await writeBookChapter(b,c); render(); }
+      if(!bookNext(b)){ b.status="done"; log(`Finished writing “${b.title}”: ${bookWords(b).toLocaleString()} words.`,"ok"); toast("The whole book is written. Export it below."); } }
+  }catch(e){ b.err=bookErr(e); if(e.code!=="stopped") toast(b.err); }
+  finally{ try{ lock&&lock.release(); }catch(e){} tmp.bookRun=null; save(); render(); }
+}
+
+/* ---- exports ---- */
+async function bookTexts(b){ const out=[]; for(let n=1;n<=b.total;n++){ if(b.chapters[n]) out.push({n,title:b.chapters[n].title,text:await BookDB.get(bookKey(b,n))}); } return out; }
+const paras=t=>String(t).split(/\n\s*\n|\n/).map(x=>x.trim()).filter(Boolean);
+async function exportBook(b,kind){
+  const ch=await bookTexts(b); if(!ch.length){ toast("Write at least one chapter first."); return; }
+  const by=b.author?`by ${b.author}`:"", name=slug(b.title);
+  if(kind==="txt"){ const t=`${b.title}${b.subtitle?"\n"+b.subtitle:""}${by?"\n"+by:""}\n\n${ch.map(c=>`CHAPTER ${c.n}\n${c.title}\n\n${c.text}`).join("\n\n\n")}\n`; await saveBlob(new Blob([t.replace(/\n/g,"\r\n")],{type:"text/plain"}),name+".txt"); }
+  else if(kind==="doc"){
+    const h=`<html><head><meta charset="utf-8"><title>${esc(b.title)}</title><style>body{font-family:Georgia,serif;font-size:12pt;line-height:1.6}h1{text-align:center;font-size:28pt;margin-top:180pt}h2{page-break-before:always;text-align:center;font-size:18pt;margin-top:60pt}p{text-indent:1.5em;margin:0 0 6pt;text-align:justify}.sub{text-align:center;font-style:italic}</style></head><body>
+<h1>${esc(b.title)}</h1>${b.subtitle?`<p class="sub">${esc(b.subtitle)}</p>`:""}${by?`<p class="sub">${esc(by)}</p>`:""}
+${ch.map(c=>`<h2>Chapter ${c.n}<br>${esc(c.title)}</h2>${paras(c.text).map(p=>`<p>${esc(p)}</p>`).join("")}`).join("\n")}</body></html>`;
+    await saveBlob(new Blob(["\ufeff"+h],{type:"application/msword"}),name+".doc"); }
+  else if(kind==="pdf"){
+    const w=window.open("","_blank"); if(!w){ toast("Allow pop-ups for this page, then try again."); return; }
+    w.document.write(`<html><head><meta charset="utf-8"><title>${esc(b.title)}</title><style>@page{margin:22mm 20mm}body{font-family:Georgia,serif;font-size:12pt;line-height:1.6;color:#111}h1{text-align:center;font-size:30pt;margin-top:35vh}h2{break-before:page;text-align:center;margin-top:30mm}p{text-indent:1.5em;margin:0 0 5pt;text-align:justify}.sub{text-align:center;font-style:italic;text-indent:0}</style></head><body><h1>${esc(b.title)}</h1>${b.subtitle?`<p class="sub">${esc(b.subtitle)}</p>`:""}${by?`<p class="sub">${esc(by)}</p>`:""}${ch.map(c=>`<h2>Chapter ${c.n}<br>${esc(c.title)}</h2>${paras(c.text).map(p=>`<p>${esc(p)}</p>`).join("")}`).join("")}<script>setTimeout(()=>print(),400)<\/script></body></html>`);
+    w.document.close(); toast("Choose “Save as PDF” in the print window."); }
+  else if(kind==="epub"){
+    const id="urn:uuid:"+b.id, x=s=>esc(s), page=(t,body)=>`<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><meta charset="utf-8"/><title>${x(t)}</title><link rel="stylesheet" href="style.css"/></head><body>${body}</body></html>`;
+    const files=[{name:"mimetype",data:"application/epub+zip"},
+      {name:"META-INF/container.xml",data:`<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`},
+      {name:"OEBPS/style.css",data:"body{font-family:serif;line-height:1.5}h1,h2{text-align:center}p{text-indent:1.3em;margin:0 0 .3em}.sub{text-align:center;font-style:italic;text-indent:0}"},
+      {name:"OEBPS/title.xhtml",data:page(b.title,`<h1>${x(b.title)}</h1>${b.subtitle?`<p class="sub">${x(b.subtitle)}</p>`:""}${by?`<p class="sub">${x(by)}</p>`:""}${b.blurb?`<p>${x(b.blurb)}</p>`:""}`)},
+      {name:"OEBPS/nav.xhtml",data:page("Contents",`<nav epub:type="toc"><h1>Contents</h1><ol>${ch.map(c=>`<li><a href="ch${c.n}.xhtml">Chapter ${c.n}: ${x(c.title)}</a></li>`).join("")}</ol></nav>`)},
+      ...ch.map(c=>({name:`OEBPS/ch${c.n}.xhtml`,data:page(c.title,`<h2>Chapter ${c.n}<br/>${x(c.title)}</h2>${paras(c.text).map(p=>`<p>${x(p)}</p>`).join("")}`)})),
+      {name:"OEBPS/content.opf",data:`<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bid">${id}</dc:identifier><dc:title>${x(b.title)}</dc:title><dc:language>${/french/i.test(b.language)?"fr":"en"}</dc:language>${b.author?`<dc:creator>${x(b.author)}</dc:creator>`:""}<meta property="dcterms:modified">${new Date().toISOString().slice(0,19)}Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="style.css" media-type="text/css"/><item id="title" href="title.xhtml" media-type="application/xhtml+xml"/>${ch.map(c=>`<item id="c${c.n}" href="ch${c.n}.xhtml" media-type="application/xhtml+xml"/>`).join("")}</manifest><spine><itemref idref="title"/><itemref idref="nav"/>${ch.map(c=>`<itemref idref="c${c.n}"/>`).join("")}</spine></package>`}];
+    const z=await makeZip(files); await saveBlob(new Blob([z],{type:"application/epub+zip"}),name+".epub"); }
+  log(`Exported “${b.title}” (${ch.length} chapters) as ${{txt:"text",doc:"Word",pdf:"PDF",epub:"eBook"}[kind]}.`);
+}
+
+/* ---- screens ---- */
+function vBooks(){
+  const open=S.books.find(x=>x.id===tmp.bookOpen); if(open) return vBook(open);
+  const d=bookDraft(), opt=(o,v)=>Object.entries(o).map(([k,l])=>`<option value="${k}" ${String(k)===String(v)?"selected":""}>${esc(l)}</option>`).join("");
+  const run=tmp.bookRun&&!S.books.some(x=>x.id===tmp.bookRun.id);
+  return header("Book studio","Give the bot your story's background and it writes a full novel: it plans the book, then writes every chapter in full, keeping the whole story consistent.")+
+  `<div class="banner info">${ICON.info}<div>Book writing uses AI. Add a free Google Gemini key (GEMINI_API_KEY) to your .env file, or to Vercel for the online bot. Keep this tab open while chapters are written. A 20-chapter book takes about 30 to 60 minutes. Books are saved in this browser, so export them when they're done.</div></div>
+  <div class="grid2"><section class="panel"><h2>Start a new book</h2>
+    <label class="f">Story background<textarea id="bk_idea" data-bk="idea" rows="7" placeholder="Who is it about, where and when, what happens, and how you'd like it to end. A few lines is enough, or paste pages of notes.">${esc(d.idea)}</textarea></label>
+    <div class="row"><label class="f">Title (optional)<input type="text" id="bk_title" data-bk="title" value="${esc(d.title)}" placeholder="The bot can suggest one"></label>
+      <label class="f">Author name (for the cover)<input type="text" id="bk_author" data-bk="author" value="${esc(d.author)}"></label></div>
+    <div class="row"><label class="f">Genre<select id="bk_genre" data-bk="genre">${opt(BOOK_GENRES,d.genre)}</select></label>
+      <label class="f">Setting<input type="text" id="bk_setting" data-bk="setting" value="${esc(d.setting)}"></label></div>
+    <div class="row"><label class="f">Chapters<input type="number" id="bk_chapters" data-bk="chapters" min="3" max="150" value="${d.chapters}"></label>
+      <label class="f">Chapter length<select id="bk_words" data-bk="words">${opt(BOOK_LENS,d.words)}</select></label></div>
+    <p class="sub" id="bk_size">About ${(d.chapters*d.words).toLocaleString()} words, ${bookPages(d.chapters*d.words).toLocaleString()} pages.</p>
+    <div class="row"><label class="f">Point of view<select id="bk_pov" data-bk="pov">${opt(BOOK_POV,d.pov)}</select></label>
+      <label class="f">Tense<select id="bk_tense" data-bk="tense">${opt({past:"Past tense",present:"Present tense"},d.tense)}</select></label></div>
+    <div class="row"><label class="f">Audience<select id="bk_rating" data-bk="rating">${opt(RATINGS,d.rating)}</select></label>
+      <label class="f">Language<select id="bk_language" data-bk="language">${LANGS.map(l=>`<option ${l===d.language?"selected":""}>${l}</option>`).join("")}</select></label></div>
+    <div class="row"><label class="f">Characters' background<select id="bk_castbg" data-bk="castBg">${opt(CAST_BG,d.castBg)}</select></label>
+      <label class="f">Main character<select id="bk_castlead" data-bk="castLead">${opt(CAST_LEAD,d.castLead)}</select></label></div>
+    <label class="f">Writing style (optional)<input type="text" id="bk_style" data-bk="style" value="${esc(d.style)}" placeholder="e.g. warm and funny, lots of dialogue, short chapters that end on cliffhangers"></label>
+    <div class="toolbar" style="margin-top:12px"><button class="btn primary" data-act="book-create" ${tmp.bookRun?"disabled":""}>${run?`<span class="spin"></span> Planning…`:ICON.spark+" Plan my book"}</button>${run?`<span class="sub" id="bookMsg">${esc(tmp.bookRun.msg||"")}</span>`:""}</div>
+  </section>
+  <section class="panel"><h2>Your books</h2>${S.books.length?`<div class="list">${S.books.map(b=>`<div class="item"><span class="score">${bookDone(b)}</span><div class="body"><div class="meta"><b style="color:var(--ink)">${esc(b.title)}</b><span class="pill ${b.status==="done"?"posted":"draft"}">${b.status==="done"?"Finished":b.status==="planning"?"Planning":`${bookDone(b)} of ${b.total} chapters`}</span></div>
+    <p class="sub" style="margin:4px 0 0">${esc(BOOK_GENRES[b.genre]||"")} · ${bookWords(b).toLocaleString()} words · ${bookPages(bookWords(b))} pages</p></div><div class="acts"><button class="btn sm" data-act="book-open" data-id="${b.id}">Open</button></div></div>`).join("")}</div>`:`<div class="empty">No books yet. Describe your story on the left and press Plan my book.</div>`}</section></div>`;
+}
+function vBook(b){
+  const run=bookRunning(b), done=bookDone(b), words=bookWords(b), next=bookNext(b), planned=b.outline.length>=b.total;
+  return `<div class="toolbar"><button class="btn sm ghost" data-act="book-back">← All books</button></div>`+
+  header(esc(b.title),esc(b.subtitle||b.logline||""))+
+  (b.err&&!run?`<div class="banner">${ICON.info}<div>${esc(b.err)}</div></div>`:"")+
+  `<section class="panel"><div class="panel-head"><span class="pill gpill" style="background:${G(GENRES[b.genre]?b.genre:"drama").pal[1]}">${esc(BOOK_GENRES[b.genre]||"Fiction")}</span><span class="sub">${b.total} chapters · ${esc(BOOK_LENS[b.words]||"")} each · ${esc(BOOK_POV[b.pov]||"")}</span></div>
+    <div class="meter"><i style="width:${done/b.total*100}%"></i></div>
+    <p class="sub"><span class="mono">${done}/${b.total}</span> chapters written · <span class="mono">${words.toLocaleString()}</span> words · about ${bookPages(words)} pages${planned?"":` · outline ${b.outline.length}/${b.total} planned`}</p>
+    <div class="toolbar">${run?`<button class="btn" data-act="book-stop">${tmp.bookRun.stop?"Stopping after this step…":"Stop"}</button><span class="spin"></span><span class="sub" id="bookMsg">${esc(tmp.bookRun.msg||"")}</span>`:
+      `${next?`<button class="btn primary" data-act="book-all" data-id="${b.id}" ${tmp.bookRun?"disabled":""}>${ICON.spark} ${done?"Keep writing to the end":"Write the whole book"}</button><button class="btn" data-act="book-one" data-id="${b.id}" ${tmp.bookRun?"disabled":""}>Write Chapter ${next}</button>`:`<span class="pill posted">Finished</span>`}
+      ${!planned?`<button class="btn" data-act="book-plan" data-id="${b.id}" ${tmp.bookRun?"disabled":""}>Finish the outline</button>`:""}`}</div>
+    ${run?`<p class="sub" style="margin-top:8px">Keep this tab open. Each chapter takes about 1 to 3 minutes. You can read finished chapters while it works.</p>`:""}
+    <div class="toolbar" style="margin-top:10px"><b style="font-size:13px">Download</b>
+      <button class="btn sm" data-act="book-export" data-kind="doc" data-id="${b.id}" ${done?"":"disabled"}>Word</button>
+      <button class="btn sm" data-act="book-export" data-kind="pdf" data-id="${b.id}" ${done?"":"disabled"}>PDF</button>
+      <button class="btn sm" data-act="book-export" data-kind="epub" data-id="${b.id}" ${done?"":"disabled"}>eBook (EPUB)</button>
+      <button class="btn sm" data-act="book-export" data-kind="txt" data-id="${b.id}" ${done?"":"disabled"}>Text</button>
+      <span class="sp"></span><button class="btn sm ghost danger" data-act="book-del" data-id="${b.id}" ${run?"disabled":""}>Delete book</button></div>
+  </section>
+  <section class="panel"><div class="panel-head"><h2>Chapters</h2></div><div class="list">${b.outline.map(o=>{ const c=b.chapters[o.n];
+    return `<div class="item"><span class="score">${o.n}</span><div class="body"><div class="meta"><b style="color:var(--ink)">${esc(o.title)}</b>${c?`<span class="pill posted">Written</span><span class="mono">${c.words.toLocaleString()} words</span>`:`<span class="pill draft">Planned</span>`}</div>
+      <p class="sub" style="margin:4px 0 0">${esc(clip(c?c.summary:o.summary,360))}</p></div>
+      <div class="acts">${c?`<button class="btn sm" data-act="book-read" data-id="${b.id}" data-n="${o.n}">Read</button>`:""}
+      <button class="btn sm" data-act="book-one" data-id="${b.id}" data-n="${o.n}" ${tmp.bookRun?"disabled":""}>${c?"Rewrite":"Write"}</button>
+      <button class="btn sm" data-act="book-edit" data-id="${b.id}" data-n="${o.n}">Edit plan</button></div></div>`; }).join("")}</div></section>
+  <div class="grid2"><section class="panel"><h2>Back-cover blurb</h2><p style="margin:0;white-space:pre-wrap">${esc(b.blurb||"")}</p>
+      ${(b.acts||[]).length?`<details class="plan"><summary>The story in ${b.acts.length} acts</summary><ol>${b.acts.map(a=>`<li><b>${esc(a.name)}</b> (chapters ${esc(a.chapters)}): ${esc(a.summary)}</li>`).join("")}</ol></details>`:""}
+      <details class="plan"><summary>Your original background</summary><p style="white-space:pre-wrap">${esc(b.idea)}</p></details></section>
+    <section class="panel"><h2>Characters</h2><div class="chars">${(b.characters||[]).map(c=>`<div class="char"><b>${esc(c.name)}</b> <span class="sub">${esc(c.role)}${c.age?", "+esc(c.age):""}</span><div>${esc(c.personality)}</div>${c.arc?`<div class="sub">Arc: ${esc(c.arc)}</div>`:""}</div>`).join("")}</div></section></div>`;
+}
+const findBook=el=>S.books.find(x=>x.id===el.dataset.id);
+Object.assign(handlers,{
+  "book-create":()=>{ createBook(bookDraft()); return "async"; },
+  "book-open":(el)=>{ tmp.bookOpen=el.dataset.id; window.scrollTo(0,0); },
+  "book-back":()=>{ tmp.bookOpen=null; },
+  "book-all":(el)=>{ const b=findBook(el); if(b) runBook(b,"all"); return "async"; },
+  "book-one":(el)=>{ const b=findBook(el); if(!b) return "noop"; const n=Number(el.dataset.n)||bookNext(b);
+    if(b.chapters[n]&&n<bookDone(b)&&!confirm(`Rewrite Chapter ${n}? The new version replaces the old one. Later chapters stay as they are.`)) return "noop";
+    runBook(b,"one",n); return "async"; },
+  "book-plan":(el)=>{ const b=findBook(el); if(!b||tmp.bookRun) return "noop"; tmp.bookRun={id:b.id,stop:false,msg:"Planning…"}; render();
+    bookPlanRest(b).then(()=>{ delete b.err; toast("The outline is complete."); }).catch(e=>{ b.err=bookErr(e); toast(b.err); }).finally(()=>{ tmp.bookRun=null; save(); render(); }); return "async"; },
+  "book-stop":()=>{ if(tmp.bookRun){ tmp.bookRun.stop=true; bookMsg("Stopping after this step…"); } return "noop"; },
+  "book-export":(el)=>{ const b=findBook(el); if(b) exportBook(b,el.dataset.kind).catch(e=>toast("Export failed: "+(e.message||e))); return "async"; },
+  "book-read":async(el)=>{ const b=findBook(el), n=Number(el.dataset.n), c=b&&b.chapters[n]; if(!c) return; const t=await BookDB.get(bookKey(b,n));
+    dialog(`<h2>Chapter ${n}: ${esc(c.title)}</h2><div class="sub">${esc(b.title)} · ${c.words.toLocaleString()} words</div><div class="reader">${esc(t||"This chapter's text isn't in this browser.")}</div>
+      <textarea id="book_copy" hidden>${esc(`Chapter ${n}: ${c.title}\n\n${t}`)}</textarea>
+      <div class="toolbar" style="justify-content:flex-end">${n>1&&b.chapters[n-1]?`<button class="btn" data-act="book-read" data-id="${b.id}" data-n="${n-1}">← Previous</button>`:""}${b.chapters[n+1]?`<button class="btn" data-act="book-read" data-id="${b.id}" data-n="${n+1}">Next →</button>`:""}<span class="sp"></span><button class="btn primary" data-act="book-copy">Copy chapter</button><button class="btn" data-close>Close</button></div>`,null,true); },
+  "book-copy":async()=>{ const el=$("#book_copy"); if(!el) return; let ok=false; try{ await navigator.clipboard.writeText(el.value); ok=true; }catch(e){}
+    toast(ok?"Chapter copied.":"Couldn't copy. Select the text and press Ctrl+C."); },
+  "book-edit":(el)=>{ const b=findBook(el), o=b&&b.outline.find(x=>x.n===Number(el.dataset.n)); if(!o) return "noop";
+    dialog(`<form><h2>Chapter ${o.n} plan</h2><p class="sub">The bot follows this plan when it writes (or rewrites) the chapter.</p><label class="f">Title<input type="text" name="title" value="${esc(o.title)}"></label><label class="f">What happens<textarea name="summary" rows="7">${esc(o.summary)}</textarea></label>${dlgButtons("Save plan")}</form>`,
+      fd=>{ o.title=fd.title.trim()||o.title; o.summary=fd.summary.trim()||o.summary; if(b.chapters[o.n]) b.chapters[o.n].title=o.title; save(); render(); }); return "noop"; },
+  "book-del":(el)=>{ const b=findBook(el); if(!b) return "noop";
+    dialog(`<form><h2>Delete “${esc(b.title)}”?</h2><p class="sub">Its plan and all ${bookDone(b)} written chapters are removed from this browser. Export it first if you want to keep it.</p>${dlgButtons("Delete book")}</form>`,()=>{
+      for(let n=1;n<=b.total;n++) BookDB.del(bookKey(b,n)); S.books=S.books.filter(x=>x!==b); tmp.bookOpen=null; log(`Deleted the book “${b.title}”.`,"warn"); save(); render(); }); return "noop"; }
+});
+document.addEventListener("input",e=>{ const t=e.target; if(t.dataset.bk==null) return; const d=bookDraft(); d[t.dataset.bk]=t.dataset.bk==="chapters"?Math.max(1,Math.min(150,Number(t.value)||0)):t.value;
+  const el=$("#bk_size"); if(el) el.textContent=`About ${(d.chapters*d.words).toLocaleString()} words, ${bookPages(d.chapters*d.words).toLocaleString()} pages.`; });
+document.addEventListener("change",e=>{ const t=e.target; if(t.dataset.bk==null||t.tagName!=="SELECT") return; const d=bookDraft(); d[t.dataset.bk]=t.dataset.bk==="words"?Number(t.value):t.value;
+  const el=$("#bk_size"); if(el) el.textContent=`About ${(d.chapters*d.words).toLocaleString()} words, ${bookPages(d.chapters*d.words).toLocaleString()} pages.`; });
+
 render(); railFoot(); ytRefresh(); voiceRefresh(); cloudBoot();
 setInterval(tick, 15000);
 setInterval(cloudPoll, 60000);
