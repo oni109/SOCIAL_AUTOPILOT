@@ -124,7 +124,25 @@ async function askGemini(prompt, maxTokens) {
   return busy ? { busy: true } : {};
 }
 
-// Fetches a story picture on the server so the browser can draw it into videos without CORS problems
+// Fetches a story picture on the server so the browser can draw it into videos without CORS problems.
+// The free picture service allows about one picture every 45 seconds, so requests wait their turn,
+// a "too soon" answer is retried after the wait it asks for, and recent pictures are kept in memory.
+const pictures = new Map();
+let pictureQueue = Promise.resolve();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function fetchPicture(target) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const r = await fetch(target, { headers: IMAGE_TOKEN ? { Authorization: "Bearer " + IMAGE_TOKEN } : {}, signal: AbortSignal.timeout(90000) });
+    const type = r.headers.get("content-type") || "";
+    if (r.ok && type.startsWith("image/")) return { type, buf: Buffer.from(await r.arrayBuffer()) };
+    const text = await r.text().catch(() => "");
+    if (r.status !== 402 && r.status !== 429) { console.error("Image API error", r.status, text.slice(0, 200)); return null; }
+    const wait = Number(r.headers.get("retry-after")) || Number((text.match(/retry after (\d+)\s*s/i) || [])[1]) || 45;
+    console.log(`Picture service is pacing requests: waiting ${wait}s`);
+    await sleep(Math.min(wait, 60) * 1000 + 1500);
+  }
+  return null;
+}
 async function handleImage(req, res, url) {
   const fail = (code) => { res.writeHead(code); res.end(); };
   if (limited(req.socket.remoteAddress, "img", 120)) return fail(429);
@@ -133,12 +151,15 @@ async function handleImage(req, res, url) {
   if (!prompt) return fail(400);
   const target = IMAGE_URL.replace("{prompt}", encodeURIComponent(prompt)).replace("{seed}", String(seed));
   try {
-    const r = await fetch(target, { headers: IMAGE_TOKEN ? { Authorization: "Bearer " + IMAGE_TOKEN } : {}, signal: AbortSignal.timeout(90000) });
-    const type = r.headers.get("content-type") || "";
-    if (!r.ok || !type.startsWith("image/")) { console.error("Image API error", r.status); return fail(502); }
-    const buf = Buffer.from(await r.arrayBuffer());
-    res.writeHead(200, { "Content-Type": type, "Cache-Control": "public, max-age=604800" });
-    res.end(buf);
+    let pic = pictures.get(target);
+    if (!pic) {
+      pic = await (pictureQueue = pictureQueue.catch(() => {}).then(() => pictures.get(target) || fetchPicture(target)));
+      if (!pic) return fail(502);
+      pictures.set(target, pic);
+      if (pictures.size > 60) pictures.delete(pictures.keys().next().value);
+    }
+    res.writeHead(200, { "Content-Type": pic.type, "Cache-Control": "public, max-age=604800" });
+    res.end(pic.buf);
   } catch (e) {
     console.error("Image fetch failed", e.message);
     fail(502);
