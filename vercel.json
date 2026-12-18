@@ -1,8 +1,10 @@
 {
+  "framework": null,
+  "installCommand": "",
   "buildCommand": "node scripts/vercel-build.js",
   "outputDirectory": "public",
   "functions": {
-    "api/index.js": { "maxDuration": 120, "memory": 1024, "includeFiles": "piper/**" }
+    "api/index.js": { "maxDuration": 120, "includeFiles": "piper/**" }
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index" },
