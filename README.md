@@ -10,6 +10,8 @@ A social media autopilot: it writes and schedules posts across 10 platforms, wri
 | `server.js` | Optional small server that turns on AI writing (Claude). No packages to install. |
 | `youtube.js` | Used by the server: uploads story videos to your YouTube channel. |
 | `voice.js` | Used by the server: the story narrator's voice (ElevenLabs, OpenAI or Google). |
+| `cloud.js` | Used by the server: keeps your data, encrypted, in your GitHub repo for the cloud autopilot. |
+| `scripts/cloud-run.js`, `.github/workflows/autopilot.yml` | The cloud autopilot: GitHub runs the app every hour, even when your computer is off. |
 | `package.json` | Lets hosts like Render or Railway start the server. |
 | `.env.example` | Where your API key goes. |
 
@@ -127,9 +129,51 @@ With the server running, the bot can upload each story part to your YouTube chan
 - Set `PUBLIC_URL` to your app's address, for example `https://my-autopilot.onrender.com`.
 - Hosts like Render wipe files when they redeploy, so you'll need to connect YouTube again after each deploy. To avoid that, attach a persistent disk and set `YOUTUBE_TOKEN_FILE` to a path on it.
 
+## Cloud autopilot (free, runs while your computer is off)
+
+GitHub runs the app for you every hour on its free servers (GitHub Actions). Each run publishes due posts, writes story parts ahead, makes the videos (narration included) and uploads them to YouTube, scheduled to go public at each part's posting time. A run with nothing to do takes about a minute.
+
+Your queue, stories and settings are kept in one encrypted file on a branch of your repo called `autopilot-data`. It's locked with a password you choose, so nobody can read it, even in a public repo. Browsers linked to the cloud share that copy: changes you make reach the cloud within seconds, and the cloud's work shows up in the app within a minute. While it's on, browsers don't post by themselves, so nothing goes out twice.
+
+**Cost:** the hosting is free. Public repos get unlimited Actions minutes. Private repos get 2,000 free minutes a month; hourly runs use roughly 1,000–1,500, so change the schedule in `.github/workflows/autopilot.yml` to every 2 hours (`"23 */2 * * *"`) if your repo is private. AI writing (Claude) and narration (ElevenLabs and others) cost what they cost on your own computer. Without them, the cloud uses the built-in templates and no narrator.
+
+### Setup (about 15 minutes)
+
+1. **Pick a data password.** Make up a long random one (30+ characters). This is your `CLOUD_SECRET`. Keep a copy somewhere safe: without it, the cloud copy can't be opened.
+2. **Connect YouTube on your computer first** (see "Automatic YouTube uploads"). That creates the file `.youtube-token.json` next to `server.js`.
+3. **Make YouTube's sign-in last.** In Google Cloud, open **Google Auth Platform → Audience** and click **Publish app** so the status is **In production**. While it says "Testing", Google ends the sign-in after 7 days and cloud uploads stop. After publishing, disconnect and connect YouTube again in the app to get a long-lasting sign-in. (Google may show a "Google hasn't verified this app" warning. That's expected for your own app: click **Continue**.)
+4. **Add the secrets on GitHub.** In your repo, open **Settings → Secrets and variables → Actions → New repository secret**, and add:
+
+   | Secret | Value |
+   | --- | --- |
+   | `CLOUD_SECRET` | your data password from step 1 |
+   | `ANTHROPIC_API_KEY` | your Claude key, for AI writing |
+   | `ELEVENLABS_API_KEY` (or `OPENAI_API_KEY` / `GOOGLE_TTS_API_KEY`) | for the narrator (optional) |
+   | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | the same as in your `.env` |
+   | `YOUTUBE_TOKEN` | the whole contents of `.youtube-token.json` from step 2 |
+
+   Optional: `CLAUDE_MODEL`, `TTS_PROVIDER`, `IMAGE_API_URL`, `IMAGE_API_TOKEN`. GitHub never shows secrets again after you save them, and they never appear in the logs.
+5. **Give your own server access to the cloud copy.** Make a GitHub token: **your profile picture → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**. Under **Repository access**, choose **Only select repositories** and pick this repo. Under **Permissions → Repository permissions**, set **Contents** to **Read and write**. Then add these to your `.env` (or to your host's environment variables), and restart the server:
+   ```
+   CLOUD_SECRET=the same data password
+   CLOUD_TOKEN=the token you just made
+   CLOUD_REPO=your-github-name/your-repo-name
+   ```
+6. **Turn it on.** Open the app from your server, go to **Accounts → Cloud autopilot** and click **Turn on cloud autopilot**. This sends your current data to the cloud.
+7. **Test it.** On GitHub, open the **Actions** tab (click **Enable workflows** if GitHub asks), choose **Cloud autopilot**, then **Run workflow**. Open the run to see what it did. After that it runs by itself every hour.
+
+### Good to know
+
+- **Another computer or browser:** set up the server there the same way (step 5), open **Accounts → Cloud autopilot** and click **Use the cloud copy here**.
+- **Turning it off:** untick **Run the autopilot in the cloud** in the app. Runs still start every hour, but they stop right away. To stop the runs completely, open **Actions → Cloud autopilot → ⋯ → Disable workflow**.
+- **Timing:** GitHub can start scheduled runs a few minutes late, and demo posts go out at the first run after their time. YouTube videos are uploaded up to 36 hours early and go public at their exact time.
+- **Pictures you add by hand** stay in the browser you added them in, so cloud-made videos use AI pictures or mood art for those scenes.
+- **If GitHub pauses the schedule** (it does this to repos with no activity for 60 days), the Actions tab shows a button to turn it back on.
+- **A run failed?** Open it in the Actions tab. The last lines say what happened, such as a missing secret or an expired YouTube sign-in.
+
 ## Where data is saved
 
-Everything (brief, queue, accounts, clips) is saved in the browser's local storage on the device you use. Clearing browser data clears it. Moving to a database is a planned upgrade.
+Everything (brief, queue, accounts, clips) is saved in the browser's local storage on the device you use. Clearing browser data clears it. With the cloud autopilot on, there's also an encrypted copy in your GitHub repo that every linked browser shares.
 
 ## Demo mode and live posting
 
@@ -142,7 +186,7 @@ Linked accounts run in **demo mode**: posts are scheduled, "published" and logge
 - YouTube Shorts — YouTube Data API
 - Pinterest, Telegram — their own APIs (Telegram's bot API is the easiest)
 
-Autopilot also only runs while the app is open in a browser tab. For posting while your computer is off, the scheduler needs to move into the server. Both are the next build step.
+Without the cloud autopilot, the autopilot only runs while the app is open in a browser tab. Turn on the cloud autopilot (below) to keep it running while your computer is off.
 
 ## Safety notes
 

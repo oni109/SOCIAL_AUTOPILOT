@@ -347,6 +347,7 @@ function exampleSeries(){
 }
 function migrate(){
   if(!S.youtube) S.youtube={auto:true, privacy:"public", synthetic:true, kids:false};
+  if(!S.cloud) S.cloud={on:false, lastRun:0, tz:""};
   if(!S.stories) S.stories = {
     settings:{autoNew:true, rotate:["thriller","romance","fantasy","horror","mystery","scifi","folklore","drama"], rotIdx:0, ahead:1, images:"ai", exclusive:false},
     series:[exampleSeries()]
@@ -415,6 +416,9 @@ let tmp = {queueFilter:"upcoming", busy:{}, video:null, mark:{in:null,out:null},
 
 /* ---------------- persistence ---------------- */
 let db=null, dbDoc=null, saveTimer=null, loaded=false;
+const RUNNER=/[?&]runner=1(&|$)/.test(location.search); // the scheduled cloud run (see Cloud autopilot)
+const CLOUD_META="autopilot-cloud";
+let cloudMeta=(()=>{ if(RUNNER) return {}; try{ return JSON.parse(localStorage.getItem(CLOUD_META)||"null")||{}; }catch(e){ return {}; } })(); // {linked, sha, base}
 function lsGet(){ try{ return localStorage.getItem("autopilot-social"); }catch(e){ return null; } }
 function lsSet(v){ try{ localStorage.setItem("autopilot-social",v); }catch(e){} }
 function save(){
@@ -423,11 +427,12 @@ function save(){
     if(S.log.length>200) S.log=S.log.slice(-200);
     const json=JSON.stringify(S);
     lsSet(json);
+    cloudQueue();
     if(dbDoc){ try{ await dbDoc.set({json, savedAt:now()}); }catch(e){ console.warn("db save failed",e); } }
   },800);
 }
 function adopt(json){ try{ const d=JSON.parse(json); if(d && d.v===1){ S=d; migrate(); return true; } }catch(e){} return false; }
-(function bootLocal(){ const l=lsGet(); if(l) adopt(l); })();
+(function bootLocal(){ if(RUNNER) return; const l=lsGet(); if(l) adopt(l); })();
 (async function bootDb(){
   if(!window.claude) return;
   try{
@@ -474,10 +479,10 @@ function ytFetch(path,opts={}){ const headers={...(opts.headers||{})}; const k=y
 async function ytJson(r){ try{ return await r.json(); }catch(e){ return {}; } }
 const ytLive=()=>!!(tmp.yt&&tmp.yt.allowed&&tmp.yt.connected);
 function ytSyncAccount(){
-  const a=S.accounts.youtube; if(!a||!tmp.yt) return;
+  const a=S.accounts.youtube; if(!a||!tmp.yt||cloudDrives()) return; // with the cloud on, the cloud run owns the channel link
   if(ytLive()){ const h=(tmp.yt.channel&&tmp.yt.channel.title)||a.handle||"channel";
     if(!a.connected||a.demo||a.handle!==h){ Object.assign(a,{connected:true,demo:false,handle:h}); if(!a.times||!a.times.length) a.times=["18:00"]; save(); } }
-  else if(tmp.yt.allowed&&a.connected&&!a.demo){ a.connected=false; save(); }
+  else if(tmp.yt.allowed&&a.connected&&!a.demo&&!(RUNNER&&!tmp.yt.configured)){ a.connected=false; if(RUNNER) log("The cloud autopilot can't reach YouTube. Check the YOUTUBE_TOKEN secret (see README).","warn"); save(); }
 }
 async function ytRefresh(){
   if(window.claude){ tmp.yt={server:false}; return; }
@@ -566,7 +571,7 @@ function ytPanel(){
     <div class="row"><label class="f">Visibility<select data-yt="privacy" id="yt_privacy">${[["public","Public, at each part's posting time"],["unlisted","Unlisted"],["private","Private"]].map(([v,l])=>`<option value="${v}" ${set.privacy===v?"selected":""}>${l}</option>`).join("")}</select></label></div>
     <label class="check"><input type="checkbox" data-yt="synthetic" ${set.synthetic!==false?"checked":""}> Label videos as altered or synthetic content (YouTube requires this for realistic AI-made pictures)</label>
     <label class="check"><input type="checkbox" data-yt="kids" ${set.kids?"checked":""}> Made for kids</label>
-    <p class="sub">Videos are made in this tab, so keep it open and visible on a computer (Chrome or Edge). Parts upload up to 36 hours early and YouTube makes them public at their posting time, so the tab doesn't have to be open then. YouTube allows about 6 uploads a day per app. Until Google approves your API project (a free audit, see README), YouTube keeps uploaded videos private.</p>
+    <p class="sub">${cloudDrives()?"Cloud autopilot is on, so the hourly cloud run makes the videos and uploads them. This browser doesn't need to stay open.":"Videos are made in this tab, so keep it open and visible on a computer (Chrome or Edge)."} Parts upload up to 36 hours early and YouTube makes them public at their posting time, so the tab doesn't have to be open then. YouTube allows about 6 uploads a day per app. Until Google approves your API project (a free audit, see README), YouTube keeps uploaded videos private.</p>
     <div><button class="btn sm ghost danger" data-act="yt-disconnect">Disconnect</button></div>`;
   return `<section class="panel"><div class="panel-head">${badge("youtube")}<h2>YouTube uploads</h2><span class="sp"></span>${ytLive()?'<span class="pill posted">Live</span>':""}</div>${body}</section>`;
 }
@@ -682,6 +687,7 @@ let lastGrowthAct=0;
 function tick(){
   let changed=false;
   if(!S.autopilot){ return; }
+  if(RUNNER?!(window.__runner&&window.__runner.ready):(cloudDrives()||(cloudLinked()&&!tmp.cloud.booted))) return; // one autopilot at a time
   // 1) publish due posts
   S.posts.forEach(p=>{
     if(p.when<=now() && (p.status==="approved" || (!S.approval && p.status==="draft"))){
@@ -714,7 +720,8 @@ function tick(){
     S.lastRefill=now();
     const slots=openSlots(Number(S.brief.days)||3);
     if(slots.length){
-      generateForSlots(slots,{allowAi:!!tmp.aiOk}).then(r=>{ if(r.made){ log(`Refilled the queue with ${r.made} new ${S.approval?"drafts to review":"posts"}.`,"ok"); save(); render(); } });
+      tmp.refilling=true;
+      generateForSlots(slots,{allowAi:!!tmp.aiOk}).then(r=>{ if(r.made){ log(`Refilled the queue with ${r.made} new ${S.approval?"drafts to review":"posts"}.`,"ok"); save(); render(); } }).finally(()=>{ tmp.refilling=false; });
     }
     changed=true;
   }
@@ -726,6 +733,155 @@ function tick(){
   if(changed){ save(); render(); }
 }
 
+/* ---------------- Cloud autopilot (the server's /api/cloud routes; see README) ---------------- */
+// With it on, the data is shared through an encrypted copy in your GitHub repo, and a scheduled
+// GitHub Actions run opens this page in runner mode (?runner=1) to run the autopilot, so it keeps
+// going while your computer is off. Browsers then only sync and edit; they don't post by themselves.
+tmp.cloud={available:false};
+let cloudBusy=null, cloudAgain=false, cloudTimer=null;
+const cloudLinked=()=>!!cloudMeta.linked;
+const cloudDrives=()=>!!(S.cloud&&S.cloud.on)&&!RUNNER; // this browser leaves the posting to the cloud
+const cloudQuiet=()=>!tmp.ytBusy&&!tmp.play&&!tmp.storyWriting&&!tmp.refilling&&!Object.values(tmp.busy||{}).some(Boolean);
+function cloudMetaSave(){ if(RUNNER) return; try{ localStorage.setItem(CLOUD_META,JSON.stringify(cloudMeta)); }catch(e){} }
+const userTz=()=>{ try{ return Intl.DateTimeFormat().resolvedOptions().timeZone||""; }catch(e){ return ""; } };
+
+// Three-way merge of two edited copies of the data against the copy both started from.
+// Lists of items with an id (posts, series, targets…) merge item by item; other lists merge as sets.
+const sameJ=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
+const isObj=x=>!!x&&typeof x==="object"&&!Array.isArray(x);
+const itemKey=x=>isObj(x)?(x.id!=null?"i"+x.id:x.n!=null?"n"+x.n:null):null;
+function merge3(base,mine,theirs){
+  if(sameJ(mine,theirs)) return mine;
+  if(sameJ(base,mine)) return theirs;
+  if(sameJ(base,theirs)) return mine;
+  if(isObj(mine)&&isObj(theirs)){
+    const b=isObj(base)?base:{}, out={};
+    new Set([...Object.keys(theirs),...Object.keys(mine)]).forEach(k=>{ const v=merge3(b[k],mine[k],theirs[k]); if(v!==undefined) out[k]=v; });
+    return out;
+  }
+  if(Array.isArray(mine)&&Array.isArray(theirs)){
+    const B=Array.isArray(base)?base:[];
+    if([...mine,...theirs].every(x=>itemKey(x))){
+      const bm=new Map(B.map(x=>[itemKey(x),x])), mm=new Map(mine.map(x=>[itemKey(x),x])), tm=new Map(theirs.map(x=>[itemKey(x),x])), out=[];
+      const take=k=>{ const v=merge3(bm.get(k),mm.get(k),tm.get(k)); if(v!==undefined) out.push(v); };
+      theirs.forEach(x=>take(itemKey(x))); mine.forEach(x=>{ if(!tm.has(itemKey(x))) take(itemKey(x)); });
+      return out;
+    }
+    if(mine.length===theirs.length&&B.length===mine.length&&mine.some(isObj)) return mine.map((x,i)=>merge3(B[i],x,theirs[i]));
+    const bs=new Set(B.map(x=>JSON.stringify(x))), ms=new Set(mine.map(x=>JSON.stringify(x))), ts=new Set(theirs.map(x=>JSON.stringify(x)));
+    const out=[...theirs.filter(x=>{ const j=JSON.stringify(x); return ms.has(j)||!bs.has(j); }), ...mine.filter(x=>{ const j=JSON.stringify(x); return !ts.has(j)&&!bs.has(j); })];
+    if(out.length&&out.every(x=>isObj(x)&&typeof x.t==="number")) out.sort((a,b)=>a.t-b.t);
+    return out;
+  }
+  return mine===undefined&&theirs!==undefined&&!sameJ(base,theirs)?theirs:mine;
+}
+
+async function cloudStatus(){
+  if(window.claude) return;
+  try{ const r=await ytFetch("api/cloud/status",{cache:"no-store"}); const ct=r.headers.get("content-type")||"";
+    tmp.cloud=r.ok&&ct.includes("json")?{...await r.json()}:{available:false}; }
+  catch(e){ tmp.cloud={available:false}; }
+}
+async function cloudGet(fresh){
+  const r=await ytFetch("api/cloud/state"+(!fresh&&cloudMeta.sha?"?sha="+encodeURIComponent(cloudMeta.sha):""),{cache:"no-store"});
+  const d=await ytJson(r); if(!r.ok) throw new Error(d.error||"Couldn't reach the cloud copy."); return d;
+}
+async function cloudPut(json,baseSha){
+  const r=await ytFetch("api/cloud/state",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({json,baseSha:baseSha||""})});
+  const d=await ytJson(r); if(r.status===409) return {conflict:true}; if(!r.ok) throw new Error(d.error||"Couldn't save to the cloud."); return d;
+}
+// Fold the cloud copy into this one. Returns true when this copy changed.
+function cloudApply(d){
+  if(!d.exists){ cloudMeta.sha=""; cloudMeta.base=""; cloudMetaSave(); tmp.cloud.remote=false; return false; }
+  tmp.cloud.remote=true;
+  if(d.same||typeof d.json!=="string") return false;
+  let theirs; try{ theirs=JSON.parse(d.json); }catch(e){ return false; }
+  if(!theirs||theirs.v!==1) return false;
+  const mine=JSON.parse(JSON.stringify(S)), base=cloudMeta.base?JSON.parse(cloudMeta.base):null;
+  const merged=base?merge3(base,mine,theirs):theirs;
+  cloudMeta.sha=d.sha; cloudMeta.base=d.json; cloudMetaSave();
+  if(sameJ(merged,mine)) return false;
+  S=merged; migrate(); lsSet(JSON.stringify(S)); render(); return true;
+}
+function cloudQueue(){ if(!cloudLinked()||!tmp.cloud.available) return; clearTimeout(cloudTimer); cloudTimer=setTimeout(cloudSync,3000); }
+function cloudSync(){
+  if(cloudBusy){ cloudAgain=true; return cloudBusy; }
+  cloudBusy=(async()=>{
+    tmp.cloud.saving=true;
+    for(let i=0;i<4;i++){
+      const json=JSON.stringify(S);
+      if(json===cloudMeta.base) break;
+      const r=await cloudPut(json,cloudMeta.sha);
+      if(r.conflict){ if(!cloudQuiet()){ cloudAgain=true; break; } cloudApply(await cloudGet(true)); continue; }
+      cloudMeta.sha=r.sha; cloudMeta.base=json; cloudMetaSave(); tmp.cloud.remote=true; tmp.cloud.err=""; tmp.cloud.syncedAt=now(); break;
+    }
+  })().catch(e=>{ tmp.cloud.err=e.message||"Cloud sync failed."; cloudAgain=true; })
+    .finally(()=>{ cloudBusy=null; tmp.cloud.saving=false; if(cloudAgain){ cloudAgain=false; clearTimeout(cloudTimer); cloudTimer=setTimeout(cloudSync,15000); } if(view==="accounts") render(); });
+  return cloudBusy;
+}
+async function cloudFlush(){ clearTimeout(cloudTimer); for(let i=0;i<5;i++){ await cloudSync(); if(JSON.stringify(S)===cloudMeta.base) return true; await new Promise(r=>setTimeout(r,2000)); } return false; }
+async function cloudPoll(){
+  if(RUNNER||!cloudLinked()||!tmp.cloud.available||cloudBusy||!cloudQuiet()||document.visibilityState!=="visible") return;
+  try{ cloudApply(await cloudGet()); if(JSON.stringify(S)!==cloudMeta.base) cloudQueue(); }catch(e){ tmp.cloud.err=e.message; }
+}
+// Story series that still need a part written ahead (shared by the autopilot and the runner's idle check)
+function storyNeed(){ const st=S.stories;
+  return st.series.find(s=>s.status==="active"&&maxN(s)<s.total&&(maxN(s)-(s.scheduled||0))<(Number(st.ahead)||1)&&!(s.retryAt>now())&&(s.engine==="template"||aiReady())); }
+function ytPending(){
+  if(!ytLive()||!S.youtube.auto||now()<(tmp.ytPauseUntil||0)) return [];
+  const horizon=now()+36*3600e3;
+  return S.posts.filter(p=>p.platform==="youtube"&&p.source==="story"&&p.format==="video"&&!p.ytId&&(p.status==="approved"||(!S.approval&&p.status==="draft"))&&p.when<=horizon
+    &&S.stories.series.some(s=>s.id===p.seriesId&&s.chapters.some(c=>c.n===p.chapter)));
+}
+// Runner mode: the scheduled cloud run (scripts/cloud-run.js) watches window.__runner and __runnerIdle().
+window.__runnerIdle=()=>{ const R=window.__runner; if(!R||!R.ready) return true;
+  if(!cloudQuiet()||cloudBusy||tmp.pendingNew||storyNeed()||ytPending().length) return false;
+  return JSON.stringify(S)===cloudMeta.base; };
+window.__cloudFlush=cloudFlush;
+async function cloudBoot(){
+  if(window.claude){ tmp.cloud.booted=true; return; }
+  await cloudStatus();
+  if(RUNNER){
+    const R=window.__runner={ready:false,off:false,error:"",started:now()};
+    try{
+      if(!tmp.cloud.available) throw new Error("Cloud autopilot isn't set up: CLOUD_SECRET is missing.");
+      const d=await cloudGet(true);
+      if(!d.exists){ R.off=true; R.error="There's no cloud copy yet. Turn on Cloud autopilot in the app first."; return; }
+      const st=JSON.parse(d.json); if(!st||st.v!==1) throw new Error("The cloud copy isn't app data.");
+      S=st; migrate(); cloudMeta={linked:true,sha:d.sha,base:d.json};
+      if(!S.cloud.on||!S.autopilot){ R.off=true; return; }
+      tmp.aiOk=true; S.cloud.lastRun=now(); ytSyncAccount(); R.ready=true; save(); render(); tick();
+    }catch(e){ R.error=e.message||String(e); }
+    finally{ tmp.cloud.booted=true; }
+    return;
+  }
+  if(tmp.cloud.available&&tmp.cloud.allowed!==false){
+    try{
+      if(cloudLinked()) cloudApply(await cloudGet());
+      else { const d=await cloudGet(true); tmp.cloud.remote=!!d.exists; }
+      if(cloudLinked()&&S.cloud.on&&userTz()&&S.cloud.tz!==userTz()){ S.cloud.tz=userTz(); save(); }
+      if(cloudLinked()&&JSON.stringify(S)!==cloudMeta.base) cloudQueue();
+    }catch(e){ tmp.cloud.err=e.message; }
+  }
+  tmp.cloud.booted=true; render(); railFoot();
+}
+function cloudPanel(){
+  if(window.claude) return "";
+  const c=tmp.cloud, code=t=>`<span class="mono">${t}</span>`; let body;
+  const intro=`<p class="sub">Runs the autopilot on GitHub every hour for free, even when your computer is off: it writes story parts, makes the videos and uploads them to YouTube on schedule. Your data is kept in your GitHub repo, encrypted.</p>`;
+  if(!c.booted) body=`<p class="sub"><span class="spin"></span> Checking…</p>`;
+  else if(!c.available) body=intro+`<p class="sub">Not set up on this server yet. Add ${code("CLOUD_SECRET")}, ${code("CLOUD_TOKEN")} and ${code("CLOUD_REPO")} to your ${code(".env")} file, add the same secrets on GitHub, and restart the server. The README's "Cloud autopilot" section walks through it.</p>`;
+  else if(c.allowed===false) body=intro+`<p class="sub">Enter the app key (${code("APP_KEY")} in your server settings) to use the cloud from this browser.</p><div class="row"><label class="f">App key<input type="password" id="cloudKeyIn" autocomplete="off"></label></div><div><button class="btn sm primary" data-act="cloud-key">Save key</button></div>`;
+  else if(!cloudLinked()) body=intro+(c.remote
+    ?`<p class="sub">A cloud copy already exists. Use it in this browser, or replace it with what's in this browser.</p><div class="toolbar"><button class="btn primary" data-act="cloud-use">Use the cloud copy here</button><button class="btn" data-act="cloud-replace">Replace it with this browser's copy</button></div>`
+    :`<div><button class="btn primary" data-act="cloud-start">Turn on cloud autopilot</button></div>`);
+  else { const last=S.cloud.lastRun;
+    body=`<label class="check"><input type="checkbox" data-cloud="on" ${S.cloud.on?"checked":""}> Run the autopilot in the cloud (this browser stops posting by itself)</label>
+    <div class="meta" style="font-size:13px">${S.cloud.on?(last?`Last cloud run: ${fmtWhen(last)}.`:"Waiting for the first cloud run (within the hour)."):"Off: this browser runs the autopilot while it's open."} ${c.saving?'<span class="spin"></span> Saving…':c.err?`<span style="color:var(--bad)">${esc(c.err)}</span>`:"Synced."}</div>
+    <p class="sub">Times follow ${esc(S.cloud.tz||userTz()||"this computer's")} time. Changes you make here reach the cloud within seconds, and the cloud's work shows up here within a minute.</p>`; }
+  return `<section class="panel"><div class="panel-head"><h2>Cloud autopilot</h2><span class="sp"></span>${cloudLinked()&&S.cloud.on?'<span class="pill posted">On</span>':""}</div>${body}</section>`;
+}
+
 /* ---------------- render: shell ---------------- */
 function navCounts(){
   return {queue:S.posts.filter(p=>p.status==="draft").length, stories:S.stories.series.filter(s=>s.status==="active").length, growth:S.growth.targets.filter(t=>t.status==="queued").length, clips:S.clips.items.length};
@@ -735,7 +891,7 @@ function renderNav(){
   $("#nav").innerHTML=VIEWS.map(([k,l,ic])=>`<button data-go="${k}" ${view===k?'aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ic}</svg>${l}${c[k]?`<span class="count">${c[k]}</span>`:""}</button>`).join("");
 }
 function railFoot(){ const ds=tmp.deskState, open=ds==="installed"&&tmp.desk&&tmp.desk.install.open;
-  $("#railFoot").innerHTML = (dbDoc? "Saved to your account" : "Saved in this browser")+(ds==="available"||open?`<div style="margin-top:8px"><button class="btn sm" data-act="desk-app">${open?"Open PC app":"Install as PC app"}</button></div>`:""); }
+  $("#railFoot").innerHTML = (dbDoc? "Saved to your account" : cloudLinked()? "Saved in this browser and your cloud copy" : "Saved in this browser")+(ds==="available"||open?`<div style="margin-top:8px"><button class="btn sm" data-act="desk-app">${open?"Open PC app":"Install as PC app"}</button></div>`:""); }
 function header(title, sub){
   return `<div class="topbar"><div class="grow"><h1>${title}</h1><p>${sub}</p></div>
   <div class="pilot ${S.autopilot?"on":""}"><span class="state"><span class="dot"></span>${S.autopilot?"Autopilot on":"Paused"}</span>
@@ -780,6 +936,7 @@ function vOverview(){
   const acc=connected();
   const demo=acc.some(k=>S.accounts[k].demo);
   return header(`Good ${new Date().getHours()<12?"morning":new Date().getHours()<17?"afternoon":"evening"}`, "Here's what your bot is doing across your accounts.")+
+  (cloudDrives()?`<div class="banner info">${ICON.info}<div><b>Cloud autopilot is on.</b> It runs on GitHub every hour, even when this computer is off. ${S.cloud.lastRun?`Last run: ${fmtWhen(S.cloud.lastRun)}.`:"The first run starts within the hour."} <button class="btn sm ghost" data-go="accounts" style="padding:0 6px">Settings</button></div></div>`:"")+
   (demo?`<div class="banner">${ICON.info}<div><b>Demo mode.</b> Accounts marked “demo” are simulated, so posts are logged here but not sent to the real platforms. See <button class="btn sm ghost" data-go="accounts" style="padding:0 4px;color:var(--accent)">Accounts</button> for how live posting connects.</div></div>`:"")+
   `<div class="stats">
     <div class="stat"><div class="k">Linked accounts</div><div class="v">${acc.length}</div><div class="n">${acc.map(k=>P(k).name).join(", ")||"None yet"}</div></div>
@@ -807,6 +964,7 @@ function vAccounts(){
   return header("Accounts","Link the pages the bot should post to and set how often each one posts.")+
   `<div class="banner info">${ICON.info}<div>Live posting uses each platform's official API through a small server you host (Meta Graph API for Instagram, Facebook and Threads, the X API, TikTok Content Posting API, LinkedIn, YouTube Data API). Until that server is plugged in, linked accounts run in <b>demo mode</b>: everything works here and posts are logged, but nothing is sent out.</div></div>
   ${ytPanel()}
+  ${cloudPanel()}
   <div class="grid3">${Object.keys(PLATFORMS).map(k=>{const a=S.accounts[k];return `<div class="acct ${a.connected?"on":""}">
     <div class="acct-top">${badge(k)}<b>${P(k).name}</b><span class="sp"></span>${a.connected?`<span class="pill ${a.demo?"live":"posted"}">${a.demo?"Demo":"Live"}</span>`:'<span class="pill draft">Not linked</span>'}</div>
     ${a.connected?`<div class="meta" style="font-size:13px">@${esc(a.handle)}</div>
@@ -1466,7 +1624,7 @@ function tickStories(){
       .finally(()=>{ tmp.storyWriting=false; });
     return changed;
   }
-  const need=st.series.find(s=>s.status==="active"&&maxN(s)<s.total&&(maxN(s)-(s.scheduled||0))<(Number(st.ahead)||1)&&!(s.retryAt>now())&&(s.engine==="template"||aiReady()));
+  const need=storyNeed();
   if(need){ tmp.storyWriting=true; writeNext(need,true).finally(()=>{ tmp.storyWriting=false; }); }
   return changed;
 }
@@ -2043,6 +2201,7 @@ document.addEventListener("change",e=>{ const t=e.target;
   if(t.dataset.nsplat){ const a=nsDraft().platforms, k=t.dataset.nsplat; if(t.checked){ if(!a.includes(k)) a.push(k); } else a.splice(a.indexOf(k),1); return; }
   if(t.dataset.sset){ const k=t.dataset.sset, set=S.stories.settings; set[k]=t.type==="checkbox"?t.checked:(k==="ahead"?Number(t.value):t.value);
     if(k==="exclusive") log(t.checked?"Story accounts now post only their story.":"Story accounts post regular posts too."); save(); render(); return; }
+  if(t.dataset.cloud){ S.cloud.on=t.checked; if(t.checked) S.cloud.tz=userTz(); save(); toast(t.checked?"Cloud autopilot is on. This browser stops posting by itself.":"Cloud autopilot is off. This browser runs the autopilot while it's open."); render(); return; }
   if(t.dataset.yt){ const k=t.dataset.yt; S.youtube[k]=t.type==="checkbox"?t.checked:t.value; save(); render(); return; }
   if(t.dataset.rot){ const r=S.stories.settings.rotate, k=t.dataset.rot; if(t.checked){ if(!r.includes(k)) r.push(k); } else r.splice(r.indexOf(k),1); save(); return; }
   if(t.dataset.scenebeat!=null){ const c=currentStory(); if(c){ c.ch.scenes[Number(t.dataset.scenebeat)].beat=t.value; save(); render(); } return; }
@@ -2103,8 +2262,19 @@ handlers["desk-app"]=async()=>{ const i=tmp.desk&&tmp.desk.install; if(!i) retur
   catch(e){ fail(); }
   railFoot(); };
 
-render(); railFoot(); ytRefresh(); voiceRefresh();
+handlers["cloud-start"]=async()=>{ S.cloud.on=true; S.cloud.tz=userTz(); cloudMeta={linked:true,sha:"",base:""}; cloudMetaSave(); render();
+  await cloudFlush(); toast(tmp.cloud.err?tmp.cloud.err:"Cloud autopilot is on. It runs every hour on GitHub."); render(); };
+handlers["cloud-use"]=async()=>{ try{ const d=await cloudGet(true); if(!d.exists) throw new Error("The cloud copy is gone. Turn cloud autopilot on again.");
+    const st=JSON.parse(d.json); S=st; migrate(); cloudMeta={linked:true,sha:d.sha,base:d.json}; cloudMetaSave(); lsSet(JSON.stringify(S)); toast("Now using the cloud copy."); }
+  catch(e){ toast(e.message||"Couldn't load the cloud copy."); } render(); };
+handlers["cloud-replace"]=async()=>{ if(!confirm("Replace the cloud copy with this browser's data? The cloud's queue and stories are overwritten.")) return;
+  try{ const d=await cloudGet(true); cloudMeta={linked:true,sha:d.exists?d.sha:"",base:""}; cloudMetaSave(); S.cloud.on=true; S.cloud.tz=userTz(); await cloudFlush(); toast(tmp.cloud.err||"Cloud copy replaced."); }
+  catch(e){ toast(e.message||"Couldn't replace the cloud copy."); } render(); };
+handlers["cloud-key"]=async()=>{ const v=(($("#cloudKeyIn")||{}).value||"").trim(); try{ localStorage.setItem(YT_KEY,v); }catch(e){} await cloudBoot(); ytRefresh(); voiceRefresh(); };
+render(); railFoot(); ytRefresh(); voiceRefresh(); cloudBoot();
 setInterval(tick, 15000);
+setInterval(cloudPoll, 60000);
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") cloudPoll(); });
 setTimeout(tick, 2000);
 </script>
 

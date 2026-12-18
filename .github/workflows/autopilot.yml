@@ -1,0 +1,45 @@
+# Cloud autopilot: runs the app's autopilot every hour on GitHub's free runners, so posts,
+# story parts and YouTube uploads keep going while your computer is off.
+# Setup (secrets, turning it on in the app): see "Cloud autopilot" in README.md.
+name: Cloud autopilot
+
+on:
+  schedule:
+    - cron: "23 * * * *" # every hour (GitHub can start scheduled runs a few minutes late)
+  workflow_dispatch: # lets you start a run by hand from the Actions tab
+
+permissions:
+  contents: write # saves the encrypted app data on the autopilot-data branch
+
+concurrency:
+  group: cloud-autopilot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install the browser driver
+        run: npm install --no-save --no-package-lock --no-audit --no-fund playwright@1
+      - name: Run the autopilot
+        run: node scripts/cloud-run.js
+        env:
+          CLOUD_SECRET: ${{ secrets.CLOUD_SECRET }}
+          CLOUD_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLOUD_REPO: ${{ github.repository }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_MODEL: ${{ secrets.CLAUDE_MODEL }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_TTS_API_KEY: ${{ secrets.GOOGLE_TTS_API_KEY }}
+          TTS_PROVIDER: ${{ secrets.TTS_PROVIDER }}
+          IMAGE_API_URL: ${{ secrets.IMAGE_API_URL }}
+          IMAGE_API_TOKEN: ${{ secrets.IMAGE_API_TOKEN }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_TOKEN: ${{ secrets.YOUTUBE_TOKEN }}
