@@ -96,7 +96,11 @@ Under **Story autopilot**, **Video style** picks how story videos are built:
 
 **Emotional narration.** Each scene has a mood (eerie, tense, sad, action and so on) and a beat, and the narrator follows them. It's hushed and slow on eerie or sad scenes, quicker in action, and holds longer pauses before the twist and the cliffhanger. Offline voices change pace and pauses. Online voices also change tone: OpenAI gets a direction for each line, ElevenLabs reads more expressively on dramatic beats, and Google changes pitch. Change a scene's mood in the Video panel to change how it's read.
 
-**Video length.** Under **Story autopilot**, **Video length** sets how long each part's video runs: about 1 minute (6 to 8 scenes), 2 minutes (10 to 12, the default) or 3 minutes (14 to 16). It applies to parts written after you change it. Every scene gets its own picture, and the free picture service makes about one a minute, so a long part's first play takes a while.
+**Video length.** Under **Story autopilot**, **Video length** sets how long each part's video runs: 1 to 1½ minutes (7 to 9 scenes), about 2 minutes (10 to 12, the default) or about 3 minutes (14 to 16). No part runs under a minute: if the narration is short, each scene is held a little longer. It applies to parts written after you change it. Every scene gets its own picture, and the free picture service makes about one a minute, so a long part's first play takes a while.
+
+**Characters.** When you start a series, pick the cast's **Background** (matches the setting, a diverse mix, West African, African, Black diaspora, South Asian, East Asian, Latino, Middle Eastern or European), the **Main character** (a woman, a man, or two leads) and their **Ages**. The bot writes the characters that way and describes their looks so every picture matches.
+
+**Bulk download.** Open a series and press **Download new videos** (parts you haven't saved yet) or **Download all videos**. The bot records each part in turn, then saves one ZIP with every video, a caption file for each part and `schedule.csv`, which opens in Excel or Google Sheets and lists a suggested post time for each part at your series posting times. Keep the tab open and visible while it works. **Write 5 more parts** writes several parts in a row first.
 
 **Free offline voices (no account, no key).** These run on your own computer, so nothing is sent anywhere and nothing is charged:
 
