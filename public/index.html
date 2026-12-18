@@ -1664,7 +1664,8 @@ async function sceneImage(s,ch,i){
   if(c&&(c.img||c.failed)) return c.img||null;
   if(S.stories.settings.images==="mood") return null;
   const sc=ch.scenes[i]; const p=encodeURIComponent(imgPrompt(s,sc)); const seed=hash(key)%999999;
-  let im=await loadImg(`api/image?prompt=${p}&seed=${seed}`);
+  // The server waits its turn with the free picture service (about one picture every 45 seconds), so allow time
+  let im=await loadImg(`api/image?prompt=${p}&seed=${seed}`,300000);
   if(!im) im=await loadImg(`https://image.pollinations.ai/prompt/${p}?width=720&height=1280&seed=${seed}&nologo=true&model=flux`);
   tmp.imgCache[key]=im?{img:im}:{failed:true};
   return im;
@@ -1672,7 +1673,8 @@ async function sceneImage(s,ch,i){
 async function loadChapterImages(s,ch,onProgress){
   const out=new Array(ch.scenes.length).fill(null); let done=0, i=0;
   const worker=async()=>{ while(i<ch.scenes.length){ const k=i++; out[k]=await sceneImage(s,ch,k); done++; onProgress&&onProgress(done,ch.scenes.length); } };
-  await Promise.all([worker(),worker(),worker()]);
+  // One at a time: the free picture service turns away pictures asked for together
+  await worker();
   return out;
 }
 
@@ -2042,9 +2044,9 @@ async function playChapter(s,ch,record,opts={}){
   if(record&&!(window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream)){ toast("This browser can't export video. Use Chrome or Edge on a computer."); return; }
   const AC=window.AudioContext||window.webkitAudioContext;
   const id=++playSeq; tmp.play={id,stop:false,record,keep:!!opts.keep}; render();
-  setPlayMsg(S.stories.settings.images==="mood"?"Preparing…":"Painting scene pictures… (first time can take a minute)");
+  setPlayMsg(S.stories.settings.images==="mood"?"Preparing…":"Painting scene pictures… The free picture service makes about one a minute, so the first play of a part can take several minutes. After that it's quick.");
   try{ await Promise.all([document.fonts.load(`800 60px ${FONT_D}`),document.fonts.load(`500 36px ${FONT_B}`),document.fonts.load(`600 30px ${FONT_M}`)]); }catch(e){}
-  const imgs=await loadChapterImages(s,ch,(d,n)=>setPlayMsg(`Pictures ${d} of ${n} ready…`));
+  const imgs=await loadChapterImages(s,ch,(d,n)=>setPlayMsg(`Pictures ${d} of ${n} ready… (about one a minute)`));
   if(!tmp.play||tmp.play.id!==id) return;
   const missing=imgs.filter(x=>!x).length;
   let nar=null;

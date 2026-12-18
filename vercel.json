@@ -4,7 +4,7 @@
   "buildCommand": "node scripts/vercel-build.js",
   "outputDirectory": "public",
   "functions": {
-    "api/index.js": { "maxDuration": 120, "includeFiles": "piper/**" }
+    "api/index.js": { "maxDuration": 300, "includeFiles": "piper/**" }
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index" },
