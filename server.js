@@ -21,6 +21,11 @@ const cloud = require("./cloud"); // cloud autopilot: shared, encrypted data in 
 const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.ANTHROPIC_API_KEY || "";
 const MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
+// Free option: a Google Gemini key from aistudio.google.com (used when there's no Anthropic key)
+const GEMINI_KEY = process.env.GEMINI_API_KEY || "";
+const GEMINI_MODELS = (process.env.GEMINI_MODEL || "gemini-flash-latest,gemini-2.5-flash").split(",").map((m) => m.trim()).filter(Boolean);
+const AI_NAME = API_KEY ? "Claude" : GEMINI_KEY ? "Gemini" : "";
+const SYSTEM = "Your reply is parsed by a program. Reply with only the JSON value requested, no other text.";
 const PUBLIC = path.join(__dirname, "public");
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".json": "application/json" };
@@ -53,7 +58,7 @@ function parseJson(text) {
 
 async function handleAi(req, res) {
   const send = (code, obj) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
-  if (!API_KEY) return send(503, { error: "AI is not configured. Set ANTHROPIC_API_KEY." });
+  if (!AI_NAME) return send(503, { error: "AI is not configured. Set ANTHROPIC_API_KEY or GEMINI_API_KEY." });
   if (limited(req.socket.remoteAddress)) return send(429, { error: "Too many requests" });
 
   let body = "";
@@ -65,26 +70,58 @@ async function handleAi(req, res) {
   if (typeof prompt !== "string" || !prompt.trim()) return send(400, { error: "Missing prompt" });
 
   try {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: maxTokens,
-        system: "Your reply is parsed by a program. Reply with only the JSON value requested, no other text.",
-        messages: [{ role: "user", content: prompt }],
-      }),
-    });
-    const data = await r.json();
-    if (!r.ok) { console.error("Claude API error", data); return send(502, { error: "AI request failed" }); }
-    const text = (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
-    const result = parseJson(text);
+    const out = API_KEY ? await askClaude(prompt, maxTokens) : await askGemini(prompt, maxTokens);
+    if (out.busy) return send(429, { error: "AI is busy" });
+    if (out.text == null) return send(502, { error: "AI request failed" });
+    const result = parseJson(out.text);
     if (result === null) return send(502, { error: "AI reply was not JSON" });
     send(200, { result });
   } catch (e) {
     console.error(e);
     send(502, { error: "AI request failed" });
   }
+}
+
+async function askClaude(prompt, maxTokens) {
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+    body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, system: SYSTEM, messages: [{ role: "user", content: prompt }] }),
+  });
+  const data = await r.json();
+  if (r.status === 429) return { busy: true };
+  if (!r.ok) { console.error("Claude API error", data); return {}; }
+  return { text: (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("") };
+}
+
+// Gemini: tries each model in GEMINI_MODEL in turn, so a retired or busy model falls through to the next
+async function askGemini(prompt, maxTokens) {
+  let busy = false;
+  for (const model of GEMINI_MODELS) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": GEMINI_KEY, "content-type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM }] },
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        // Extra room because newer Gemini models think before they answer, and that counts too
+        generationConfig: { maxOutputTokens: Math.min(65536, maxTokens + 8192), responseMimeType: "application/json" },
+      }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok) {
+      const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+      const text = parts.filter((p) => !p.thought && typeof p.text === "string").map((p) => p.text).join("");
+      if (text) return { text };
+      console.error("Gemini gave no text", model, JSON.stringify(data).slice(0, 300));
+      continue;
+    }
+    if (r.status === 429) { busy = true; continue; }
+    if (r.status === 404) continue; // model not available for this key: try the next one
+    console.error("Gemini API error", r.status, JSON.stringify(data).slice(0, 300));
+    return {};
+  }
+  return busy ? { busy: true } : {};
 }
 
 // Fetches a story picture on the server so the browser can draw it into videos without CORS problems
@@ -129,7 +166,8 @@ module.exports = { handler };
 
 if (require.main === module) http.createServer(handler).listen(PORT, () => {
   console.log(`Autopilot Social running on http://localhost:${PORT}`);
-  if (!API_KEY) console.log("Note: ANTHROPIC_API_KEY not set — the app will use its built-in post templates.");
+  if (AI_NAME) console.log(`AI writing: ${AI_NAME}.`);
+  else console.log("Note: no AI key set (ANTHROPIC_API_KEY, or a free GEMINI_API_KEY) — the app will use its built-in templates.");
   if (cloud.configured()) console.log("Cloud autopilot: data syncs with your GitHub repo.");
   voice.describe().then((m) => console.log(m)).catch(() => {});
   if (!youtube.configured()) console.log("Note: YouTube uploads are off. Set YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET to turn them on (see README).");
