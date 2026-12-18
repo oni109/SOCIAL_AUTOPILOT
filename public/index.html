@@ -264,6 +264,9 @@ const GENRES = {
 };
 const SFX = ["none","impact","whoosh","heartbeat","thunder","riser","stinger","rain","bell","glitch","drums"];
 const MOODS = ["eerie","tense","dark","romantic","epic","mysterious","sad","hopeful","action","calm","funny"];
+// How long each part's video runs: sets how many scenes the AI writes for it
+const VLENS = {short:{label:"Short: about 1 minute",scenes:"6 to 8",secs:"45 to 70"},long:{label:"Long: about 2 minutes",scenes:"10 to 12",secs:"100 to 130"},epic:{label:"Extra long: about 3 minutes",scenes:"14 to 16",secs:"160 to 190"}};
+const vlen=()=>VLENS[S.stories.settings.vlen]||VLENS.long;
 const LENGTHS = {short:{label:"Short (~600 words)",words:600},long:{label:"Long (~1,500 words)",words:1500},epic:{label:"Epic (~2,500 words)",words:2500}};
 const RATINGS = {general:"General: fine for everyone",teen:"Teen: scary and intense, no gore",mature:"Mature: dark themes and violence, nothing sexually explicit"};
 const LANGS = ["English","English with light Nigerian slang","Nigerian Pidgin","Yoruba and English","Igbo and English","Hausa and English","French"];
@@ -353,7 +356,7 @@ function migrate(){
     settings:{autoNew:true, rotate:["thriller","romance","fantasy","horror","mystery","scifi","folklore","drama"], rotIdx:0, ahead:1, images:"ai", exclusive:false},
     series:[exampleSeries()]
   };
-  const ss=S.stories.settings; if(!ss.style) ss.style="cinematic"; if(ss.voice==null) ss.voice="auto"; if(!ss.toon) ss.toon="cartoon";
+  const ss=S.stories.settings; if(!ss.style) ss.style="cinematic"; if(ss.voice==null) ss.voice="auto"; if(!ss.toon) ss.toon="cartoon"; if(!ss.vlen) ss.vlen="long";
   // give the example story saved before this update its narration
   const ex=S.stories.series.find(x=>x.id==="ser_example"), c1=ex&&ex.chapters.find(c=>c.n===1);
   if(c1&&c1.engine==="example"&&!c1.hook&&c1.scenes.length===EX_CINE.length){ c1.hook=EX_HOOK; c1.scenes.forEach((sc,i)=>{ if(!sc.narration) Object.assign(sc,EX_CINE[i]); }); }
@@ -1392,6 +1395,8 @@ CRAFT RULES
 - About ${W} words, in short paragraphs that read well on a phone.
 - The first line is a hook that stops the scroll.${n>1?" Pick up right where the last part ended.":""}
 - Show, don't tell: sensory detail, sharp dialogue, rising tension, at least one surprise.
+- Make readers care: the main character's inner thoughts and feelings, a relatable fear or longing, and stakes that are personal, not just dangerous.
+- Give the part a shape: an opening shock, a mid-part reversal, an emotional moment (loss, love, guilt or hope), then the cliffhanger.
 - Include at least one quotable, epic line people will want to screenshot.
 - ${n<s.total?"End on a cliffhanger that makes readers need the next part. Never resolve the central question early.":"Close the story completely."}
 - Rating: ${RATINGS[s.rating]}. Language: ${s.language}.
@@ -1410,12 +1415,13 @@ ${ch.text.slice(0,16000)}
 Reply with only JSON:
 {"hook":"the opening line of the video, under 110 characters: the most shocking moment or question of this part, said so nobody can scroll away, without spoiling the twist",
 "recap":"${ch.n>1?"one sentence under 160 characters: what happened at the end of the last part, to catch viewers up":""}",
-"scenes":[{"onScreen":"dramatic on-screen line under 110 characters, taken from or faithful to the text","narration":"what the narrator says over this scene: 1 to 3 vivid spoken sentences, 15 to 40 words, present the story like a gripping storyteller","beat":"build|twist|cliff","image":"vivid description of an illustration of this moment: who, where, lighting, camera angle; use character names; no text or lettering in the picture","mood":"one of ${MOODS.join("|")}","sfx":"one of ${SFX.join("|")}"}],
+"scenes":[{"onScreen":"dramatic on-screen line under 110 characters, taken from or faithful to the text","narration":"what the narrator says over this scene: 2 to 4 spoken sentences, 25 to 50 words, told like a gripping storyteller with real feeling: what the character sees, fears and hopes, plus a short line of dialogue in quotes when someone speaks","beat":"build|twist|cliff","image":"vivid description of an illustration of this moment: who, where, lighting, camera angle; use character names; no text or lettering in the picture","mood":"one of ${MOODS.join("|")}","sfx":"one of ${SFX.join("|")}"}],
 "thread":["post 1","post 2"],
 "captionShort":"TikTok caption under 150 characters that teases and ends with a question",
 "captionLong":"Instagram and Facebook teaser under 600 characters",
 "hashtags":["#..."]}
-Rules: 6 to 9 scenes that retell the part in order and end on the cliffhanger. Beats follow a cinematic shape: build-up scenes raise the tension, exactly one "twist" scene about two thirds in reveals the surprise, and the last scene is the "cliff". Narration across the scenes tells the whole part in about 45 to 75 seconds of speech, written to be heard, not read. Thread: 8 to 15 posts, each under 270 characters. Post 1 is a hook with the title, "Part ${ch.n}" and 🧵. Tell the part's full story in vivid, punchy lines with the best dialogue. The final post is the cliffhanger plus "${ch.n<s.total?`Part ${ch.n+1} tomorrow`:"The End"}". 4 to 6 hashtags.`;
+Rules: ${vlen().scenes} scenes that retell the part in order and end on the cliffhanger. Beats follow a cinematic shape: build-up scenes raise the tension, exactly one "twist" scene about two thirds in reveals the surprise, and the last scene is the "cliff". Narration across the scenes tells the whole part in about ${vlen().secs} seconds of speech, written to be heard, not read.
+Make it impossible to stop watching: open in the middle of the action; give every scene its own small surprise, question or emotional turn; let the viewer feel what the main character feels (fear, love, guilt, hope); use short punchy sentences in tense moments and slower, softer ones in sad or eerie moments; use "…" for dramatic pauses; keep the "mood" of each scene true to its emotion, because the narrator's voice follows it. Thread: 8 to 15 posts, each under 270 characters. Post 1 is a hook with the title, "Part ${ch.n}" and 🧵. Tell the part's full story in vivid, punchy lines with the best dialogue. The final post is the cliffhanger plus "${ch.n<s.total?`Part ${ch.n+1} tomorrow`:"The End"}". 4 to 6 hashtags.`;
 }
 
 /* ---- normalising AI output ---- */
@@ -1431,8 +1437,9 @@ function normalizeBible(b,s){
 }
 function autoScenes(s,ch){
   const paras=ch.text.split(/\n\s*\n/).filter(p=>p.trim().length>20);
-  const pick=Math.max(1,Math.floor(paras.length/7));
-  const chosen=paras.filter((_,i)=>i%pick===0).slice(0,7);
+  const want={short:7,long:11,epic:15}[S.stories.settings.vlen]||11;
+  const pick=Math.max(1,Math.floor(paras.length/want));
+  const chosen=paras.filter((_,i)=>i%pick===0).slice(0,want);
   const fx=["rain","heartbeat","stinger","whoosh","bell","impact","thunder"];
   return chosen.map((p,i)=>({onScreen:clip(sentences(p)[0]||p,110),image:`${s.setting||""} ${clip(p,220)}`.trim(),mood:"tense",sfx:i===chosen.length-1?"thunder":fx[i%fx.length]}));
 }
@@ -1443,7 +1450,7 @@ function autoThread(s,ch){
 }
 function adaptChapter(s,ch,r){
   r=r&&typeof r==="object"?r:{};
-  let scenes=(Array.isArray(r.scenes)?r.scenes:[]).filter(x=>x&&x.onScreen).slice(0,10).map(x=>({onScreen:clip(x.onScreen,130),narration:clip(x.narration||"",320),beat:BEATS[x.beat]?x.beat:"",image:String(x.image||x.onScreen),mood:MOODS.includes(x.mood)?x.mood:"tense",sfx:SFX.includes(x.sfx)?x.sfx:"none"}));
+  let scenes=(Array.isArray(r.scenes)?r.scenes:[]).filter(x=>x&&x.onScreen).slice(0,18).map(x=>({onScreen:clip(x.onScreen,130),narration:clip(x.narration||"",320),beat:BEATS[x.beat]?x.beat:"",image:String(x.image||x.onScreen),mood:MOODS.includes(x.mood)?x.mood:"tense",sfx:SFX.includes(x.sfx)?x.sfx:"none"}));
   if(scenes.length<3) scenes=autoScenes(s,ch);
   let thread=(Array.isArray(r.thread)?r.thread:[]).map(x=>clip(String(x),280)).filter(Boolean);
   if(thread.length<3) thread=autoThread(s,ch);
@@ -1701,8 +1708,9 @@ async function voiceRefresh(){
 function voiceId(){ const v=tmp.voice, set=S.stories.settings;
   if(!v||!v.available||set.voice==="off"||set.style==="classic") return "";
   const ids=(v.voices||[]).map(x=>x.id); return ids.includes(set.voice)?set.voice:(v.default||ids[0]||""); }
-function voiceClip(text,voice){ const key=voice+"|"+text; if(tmp.voiceCache[key]) return tmp.voiceCache[key];
-  const p=(async()=>{ const r=await ytFetch("api/voice",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,voice})});
+// feel: how to say it, e.g. {mood:"eerie",beat:"twist"}; the server turns it into pace, pauses and tone
+function voiceClip(text,voice,feel){ feel=feel||{}; const key=voice+"|"+(feel.mood||"")+"|"+(feel.beat||"")+"|"+text; if(tmp.voiceCache[key]) return tmp.voiceCache[key];
+  const p=(async()=>{ const r=await ytFetch("api/voice",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,voice,mood:feel.mood||"",beat:feel.beat||""})});
     if(!r.ok){ const d=await ytJson(r); throw new Error(d.error||"Narration failed."); }
     const ab=await r.arrayBuffer(); return await new OfflineAudioContext(1,44100,44100).decodeAudioData(ab); })();
   tmp.voiceCache[key]=p; p.catch(()=>{ delete tmp.voiceCache[key]; }); return p; }
@@ -1713,10 +1721,10 @@ function wordTimes(text,dur){ const words=String(text).split(/\s+/).filter(Boole
   return words.map((w,i)=>{ const d=span*wt[i]/total, o={w,t0:t,t1:t+d}; t+=d; return o; }); }
 async function loadNarration(s,ch,onProgress){
   const voice=voiceId(); if(!voice) return null;
-  const items=[["hook",cineHook(s,ch)],["recap",cineRecap(s,ch)],...ch.scenes.map((sc,i)=>["s"+i,narrText(sc)]),["end",endLine(s,ch)]].filter(x=>x[1]);
+  const items=[["hook",cineHook(s,ch),{beat:"hook",mood:(ch.scenes[0]||{}).mood}],["recap",cineRecap(s,ch),{mood:"calm"}],...ch.scenes.map((sc,i)=>["s"+i,narrText(sc),{mood:sc.mood,beat:cineBeat(ch,i)}]),["end",endLine(s,ch),{beat:"end"}]].filter(x=>x[1]);
   const out={fails:0}; let done=0, next=0;
-  const worker=async()=>{ while(next<items.length){ const [k,t]=items[next++];
-    try{ const buf=await voiceClip(t,voice); out[k]={buf,dur:buf.duration,words:wordTimes(t,buf.duration)}; }
+  const worker=async()=>{ while(next<items.length){ const [k,t,feel]=items[next++];
+    try{ const buf=await voiceClip(t,voice,feel); out[k]={buf,dur:buf.duration,words:wordTimes(t,buf.duration)}; }
     catch(e){ out.fails++; tmp.voiceErr=e.message; }
     done++; onProgress&&onProgress(done,items.length); } };
   await Promise.all([worker(),worker(),worker(),worker()]);
@@ -2129,8 +2137,10 @@ function vStories(){
       <label class="f">Video pictures<select data-sset="images" id="ss_images"><option value="ai" ${set.images==="ai"?"selected":""}>AI pictures for every scene</option><option value="mood" ${set.images==="mood"?"selected":""}>Mood art only (no pictures)</option></select></label></div>
     <div class="row"><label class="f">Video style<select data-sset="style" id="ss_style"><option value="cinematic" ${set.style==="cinematic"?"selected":""}>Cinematic: hook, build-up, twist, cliffhanger</option><option value="cartoon" ${set.style==="cartoon"?"selected":""}>Cartoon: animated comic panels, speech bubbles</option><option value="classic" ${set.style==="classic"?"selected":""}>Classic: scenes with typed lines</option></select></label>
       <label class="f">Narrator<select data-sset="voice" id="ss_voice" ${tmp.voice&&tmp.voice.available&&set.style!=="classic"?"":"disabled"}>${tmp.voice&&tmp.voice.available?`<option value="off" ${set.voice==="off"?"selected":""}>No narration</option>${tmp.voice.voices.map(v=>`<option value="${esc(v.id)}" ${voiceId()===v.id?"selected":""}>${esc(v.name)}</option>`).join("")}`:`<option>${set.style!=="classic"?"Needs a voice (see below)":"Cinematic and cartoon only"}</option>`}</select></label></div>
-    ${set.style==="cartoon"?`<div class="row"><label class="f">Cartoon look<select data-sset="toon" id="ss_toon">${Object.entries(TOONS).map(([k,[l]])=>`<option value="${k}" ${set.toon===k?"selected":""}>${l}</option>`).join("")}</select></label></div>`:""}
-    <p class="sub">${set.style==="classic"?"Classic videos show each scene's line typed on screen.":`${set.style==="cartoon"?"Cartoon videos turn each scene into a bouncing comic panel with speech bubbles for the characters' lines and comic sound words, and follow the same hook, build-up, twist and cliffhanger structure.":"Cinematic videos open on a 3-second hook, then build up to a twist and end on the cliffhanger."} ${tmp.voice&&tmp.voice.available?(set.voice==="off"?"Narration is off.":`A narrator reads each part, with captions that light up word by word.${String(voiceId()).startsWith("piper:")||String(voiceId()).startsWith("sys:")?" This voice runs on your computer, so it's free.":" Each narrated part uses a little of your voice service's credit."}`):"For a narrator, run npm run get-voice once for a free offline voice (or add a voice service key), then restart the server. See README."}`}</p>
+    <div class="row">${set.style==="cartoon"?`<label class="f">Cartoon look<select data-sset="toon" id="ss_toon">${Object.entries(TOONS).map(([k,[l]])=>`<option value="${k}" ${set.toon===k?"selected":""}>${l}</option>`).join("")}</select></label>`:""}
+      <label class="f">Video length<select data-sset="vlen" id="ss_vlen">${Object.entries(VLENS).map(([k,v])=>`<option value="${k}" ${(set.vlen||"long")===k?"selected":""}>${v.label}</option>`).join("")}</select></label></div>
+    <p class="sub">Video length applies to parts written from now on. Longer videos have more scenes, and each scene needs its own picture: the free picture service makes about one a minute, so the first play of a long part can take 10 to 15 minutes.</p>
+    <p class="sub">${set.style==="classic"?"Classic videos show each scene's line typed on screen.":`${set.style==="cartoon"?"Cartoon videos turn each scene into a bouncing comic panel with speech bubbles for the characters' lines and comic sound words, and follow the same hook, build-up, twist and cliffhanger structure.":"Cinematic videos open on a 3-second hook, then build up to a twist and end on the cliffhanger."} ${tmp.voice&&tmp.voice.available?(set.voice==="off"?"Narration is off.":`A narrator reads each part, with captions that light up word by word. The narrator follows each scene's feeling: hushed and slow when it's eerie, quicker in action, with a held breath before the twist and the cliffhanger.${String(voiceId()).startsWith("piper:")||String(voiceId()).startsWith("sys:")?" This voice runs on your computer, so it's free.":" Each narrated part uses a little of your voice service's credit."}`):"For a narrator, run npm run get-voice once for a free offline voice (or add a voice service key), then restart the server. See README."}`}</p>
     <label class="check"><input type="checkbox" data-sset="exclusive" ${set.exclusive?"checked":""}> Accounts running a story post only the story (no regular posts)</label>
     <p class="sub">${S.createOnly?"Create only: parts are never queued or posted. Export each video and copy its caption from the part's Video panel. Exporting marks a part as saved, and the bot keeps the chosen number of parts written ahead of your saved ones.":"Parts follow your review setting: while review is on, each part waits in the Post queue for your approval. Parts are written with the same AI as your posts; pictures come from a free AI image service, and when a picture can't load the video uses mood art."}</p>
   </section></div>
