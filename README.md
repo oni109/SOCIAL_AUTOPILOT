@@ -8,6 +8,7 @@ A social media autopilot: it writes and schedules posts across 10 platforms, wri
 |---|---|
 | `public/index.html` | The whole app in one file. Works on its own. |
 | `server.js` | Optional small server that turns on AI writing (Claude). No packages to install. |
+| `youtube.js` | Used by the server: uploads story videos to your YouTube channel. |
 | `package.json` | Lets hosts like Render or Railway start the server. |
 | `.env.example` | Where your API key goes. |
 
@@ -53,6 +54,50 @@ Tips:
 Story writing needs the server with your API key (Option B). Without it, the studio still works but writes short template parts. Long parts use larger AI replies, so each part costs a few cents of API usage.
 
 **Pictures:** the server fetches them from the free Pollinations image service (`/api/image`). To use a different image API, set `IMAGE_API_URL` in `.env`, using `{prompt}` and `{seed}` as placeholders, plus `IMAGE_API_TOKEN` if it needs a key. If a picture can't load, that scene uses animated mood art instead, and the video still exports.
+
+## Automatic YouTube uploads
+
+With the server running, the bot can upload each story part to your YouTube channel as a Short. It uses YouTube's official upload API. You sign in with Google once, and the server keeps that access in `.youtube-token.json`, which never leaves your computer or server.
+
+### One-time setup (about 15 minutes)
+
+1. Go to console.cloud.google.com and create a project, for example "Autopilot Social".
+2. Open **APIs & Services → Library**, search for **YouTube Data API v3** and click **Enable**.
+3. Open **Google Auth Platform** (called **OAuth consent screen** in some accounts):
+   - App name: anything. Support and contact email: your email.
+   - Audience: **External**. Under **Test users**, add the Google account that owns your channel.
+4. Open **Clients** (or **Credentials → Create credentials → OAuth client ID**):
+   - Application type: **Web application**.
+   - Under **Authorized redirect URIs**, add `http://localhost:3000/api/youtube/callback`. If you host the app online, also add `https://YOUR-APP-ADDRESS/api/youtube/callback`.
+   - Copy the **Client ID** and **Client secret**.
+5. Put both in your `.env` file:
+   ```
+   YOUTUBE_CLIENT_ID=...
+   YOUTUBE_CLIENT_SECRET=...
+   ```
+6. Restart the server (`npm start`) and open **http://localhost:3000**. Use `localhost`, not `127.0.0.1`, because Google checks that the address matches step 4 exactly.
+7. Go to **Accounts → YouTube uploads → Connect YouTube channel** and sign in. Google will warn that the app isn't verified. It's your own app, so click **Continue**.
+
+### How it works
+
+- Make a story series that includes **YouTube Shorts** in its platforms.
+- The bot makes each part's video in your browser tab, then uploads it. Keep the tab open and visible on a computer, in Chrome or Edge. A video takes about as long to make as it is to watch.
+- Parts are uploaded up to 36 hours early. YouTube itself makes them public at the part's posting time, so the tab doesn't need to be open at that moment.
+- While **"Hold new posts for my review"** is on, a part is only uploaded after you approve it in the Post queue.
+- Each video is labelled as altered or synthetic content, which YouTube requires for realistic AI pictures. You can change this, and the visibility, in the YouTube uploads panel.
+- You can also upload a part yourself: open its **Video** in Story studio and click **Upload to YouTube**.
+
+### Limits to know
+
+- **Videos stay private until Google audits your project.** YouTube locks videos uploaded through a new, unaudited API project as private. To lift this, fill in Google's free "YouTube API Services Audit and Quota Extension" form for your project. Until it's approved, the bot still works, but your videos won't be public.
+- **About 6 uploads a day.** New projects get 10,000 API units a day and each upload costs about 1,600. The same form can ask for more.
+- **Weekly sign-in while in testing.** While your Google project's publishing status is "Testing", Google ends the sign-in after 7 days and you'll need to click Connect again. Setting it to "In production" in Google Auth Platform stops that.
+
+### When the app is hosted online
+
+- Set `APP_KEY` to a long random password. Without it, YouTube can only be managed from the computer running the server. The app asks for this key once per browser.
+- Set `PUBLIC_URL` to your app's address, for example `https://my-autopilot.onrender.com`.
+- Hosts like Render wipe files when they redeploy, so you'll need to connect YouTube again after each deploy. To avoid that, attach a persistent disk and set `YOUTUBE_TOKEN_FILE` to a path on it.
 
 ## Where data is saved
 

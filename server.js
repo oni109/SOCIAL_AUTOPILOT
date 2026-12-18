@@ -14,6 +14,8 @@ try {
   });
 } catch (_) {}
 
+const youtube = require("./youtube"); // after .env is read, so it sees the YouTube settings
+
 const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.ANTHROPIC_API_KEY || "";
 const MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
@@ -108,6 +110,7 @@ http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/api/ai" && req.method === "POST") return handleAi(req, res);
   if (url.pathname === "/api/image" && req.method === "GET") return handleImage(req, res, url);
+  if (youtube.route(req, res, url)) return;
   if (url.pathname === "/health") { res.writeHead(200); return res.end("ok"); }
 
   let file = path.normalize(path.join(PUBLIC, decodeURIComponent(url.pathname)));
@@ -119,4 +122,5 @@ http.createServer((req, res) => {
 }).listen(PORT, () => {
   console.log(`Autopilot Social running on http://localhost:${PORT}`);
   if (!API_KEY) console.log("Note: ANTHROPIC_API_KEY not set — the app will use its built-in post templates.");
+  if (!youtube.configured()) console.log("Note: YouTube uploads are off. Set YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET to turn them on (see README).");
 });
