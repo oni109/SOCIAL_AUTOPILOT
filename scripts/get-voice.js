@@ -28,18 +28,31 @@ const ASSETS = {
 };
 const exe = path.join(DIR, process.platform === "win32" ? "piper.exe" : "piper");
 
-async function download(url, dest, label) {
-  const r = await fetch(url, { redirect: "follow", headers: { "User-Agent": "autopilot-social" } });
+async function download(url, dest, label, tries = 3) {
+  try { return await downloadOnce(url, dest, label); }
+  catch (e) {
+    if (tries <= 1) throw e;
+    console.log(`\n  ${label}: ${e.message}. Trying again…`);
+    return download(url, dest, label, tries - 1);
+  }
+}
+
+async function downloadOnce(url, dest, label) {
+  // Give up on a download that stops sending data for a minute, so a stalled connection can't hang forever
+  const ctl = new AbortController();
+  let stall = setTimeout(() => ctl.abort(new Error("the download stalled")), 60000);
+  const r = await fetch(url, { redirect: "follow", headers: { "User-Agent": "autopilot-social" }, signal: ctl.signal });
   if (!r.ok || !r.body) throw new Error(`Download failed (${r.status}): ${url}`);
   const total = Number(r.headers.get("content-length")) || 0;
   let got = 0, shownAt = 0;
   const body = Readable.fromWeb(r.body);
   body.on("data", (c) => {
+    clearTimeout(stall); stall = setTimeout(() => ctl.abort(new Error("the download stalled")), 60000);
     got += c.length;
     if (Date.now() - shownAt > 500) { shownAt = Date.now(); process.stdout.write(`\r  ${label}: ${total ? Math.floor((got / total) * 100) + "%" : (got >> 20) + " MB"}   `); }
   });
   const part = dest + ".part";
-  await pipeline(body, fs.createWriteStream(part));
+  try { await pipeline(body, fs.createWriteStream(part)); } finally { clearTimeout(stall); }
   fs.renameSync(part, dest);
   process.stdout.write(`\r  ${label}: done (${(got / 1048576).toFixed(0)} MB)        \n`);
 }
